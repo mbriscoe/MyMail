@@ -1,0 +1,31 @@
+appId: com.mymail.desktop
+productName: MyMail
+directories:
+  output: release
+  buildResources: desktop/assets
+files:
+  - dist/**/*
+  - desktop/**/*
+  - server/**/*.js
+  - package.json
+  - "!**/*.test.js"
+  - "!**/.env*"
+  - "!desktop/*-smoke.cjs"
+  - "!desktop/verify-package.cjs"
+afterPack: desktop/verify-package.cjs
+asar: true
+npmRebuild: false
+win:
+  icon: desktop/assets/icon.ico
+  target:
+    - target: nsis
+      arch: x64
+  signExecutable: false
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: MyMail
+  artifactName: MyMail-Setup-${version}.${ext}
