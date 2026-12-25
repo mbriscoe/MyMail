@@ -31,6 +31,9 @@ jobs:
         shell: bash
         env:
           MYMAIL_SIGNING_BUNDLE: ${{ secrets.MYMAIL_ANDROID_SIGNING }}
+          MYMAIL_SIGNING_PART_1: ${{ secrets.MYMAIL_SIGNING_PART_1 }}
+          MYMAIL_SIGNING_PART_2: ${{ secrets.MYMAIL_SIGNING_PART_2 }}
+          MYMAIL_SIGNING_PART_3: ${{ secrets.MYMAIL_SIGNING_PART_3 }}
           EXPECTED_CERT_SHA256: '3a73a6c8a7fcd85d837907688abab4db89b09afc9a99e8908f28a611f167eb3d'
         run: |
           set -euo pipefail
@@ -41,7 +44,16 @@ jobs:
           MYMAIL_KEYSTORE_PASSWORD=$(python3 - <<'PY'
           import os, re, base64, sys
           from pathlib import Path
-          raw = os.environ.get("MYMAIL_SIGNING_BUNDLE", "")
+          def normalize(value):
+              return re.sub(r"[\s\u200b\u200c\u200d\u2060\ufeff]+", "", value)
+          parts = [normalize(os.environ.get(f"MYMAIL_SIGNING_PART_{i}", "")) for i in range(1, 4)]
+          if any(parts):
+              for i, part in enumerate(parts, 1):
+                  if len(part) != 1548:
+                      sys.exit(f"::error::Signing part {i} is missing or incomplete. Each part must contain exactly 1548 characters.")
+              raw = "".join(parts)
+          else:
+              raw = os.environ.get("MYMAIL_SIGNING_BUNDLE", "")
           if not raw:
               sys.exit("::error::Signing secret is empty or missing.")
           clean = re.sub(r"[\s\u200b\u200c\u200d\u2060\ufeff]+", "", raw)
@@ -63,7 +75,7 @@ jobs:
           )
           export MYMAIL_KEYSTORE_PASSWORD
           echo "::add-mask::$MYMAIL_KEYSTORE_PASSWORD"
-          unset MYMAIL_SIGNING_BUNDLE
+          unset MYMAIL_SIGNING_BUNDLE MYMAIL_SIGNING_PART_1 MYMAIL_SIGNING_PART_2 MYMAIL_SIGNING_PART_3
           cert=$(keytool -exportcert -alias mymail -storetype PKCS12 -keystore "$MYMAIL_KEYSTORE_PATH" -storepass:env MYMAIL_KEYSTORE_PASSWORD | sha256sum | cut -d ' ' -f 1)
           if [[ "$cert" != "$EXPECTED_CERT_SHA256" ]]; then
             echo "::error::Signing certificate does not match the permanently pinned certificate."
