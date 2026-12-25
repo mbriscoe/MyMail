@@ -1,0 +1,53 @@
+# MyMail for Android — development preview 0.1.0
+
+A separate, standalone native Android adaptation of Mark's MyMail Windows desktop project (https://github.com/mbriscoe/MyMail), reviewed at commit 73e8e7db5971cdcfc49a431eed6c72c2ac9f7f3e. This version uses the original icon and navy/blue palette. No desktop project files have been changed. The application communicates directly with mail providers rather than exposing the original desktop's local single-user server.
+
+## Included in the initial source implementation
+
+- Touch-first inbox, account selector, unified list, search of loaded senders and subjects, refresh and message reader.
+- Multiple IMAP/SMTP accounts; explicit verification of both connections.
+- IMAPS on port 993; SMTP implicit TLS on 465 or mandatory STARTTLS on 587; certificate hostname verification enabled. No cleartext mail-server option.
+- Each refresh loads up to 60 recent messages for the selected folder, per account.
+- Inbox, Sent, Archive, Trash, and starred messages among the 60 most recent inbox messages per account; special-use folder discovery. Servers without a supported IMAP MOVE operation may reject move requests gracefully.
+- Read/unread and star/unstar, archive, trash and restore, compose, reply and forward (text).
+- One manually saved local draft; saving another replaces it.
+- Light/dark appearance, original launcher icon.
+- Accounts and local draft encrypted with AES-GCM using an Android Keystore key; Android backup disabled.
+- Plain-text display (including text conversion of HTML email). No remote images, web views or active HTML.
+
+## Build
+
+Android Studio: open this project folder, install Android SDK Platform 35 when requested, choose JDK 17, sync Gradle, and run on your phone. For a command-line build with JDK 17, SDK 35 and Gradle 8.9 installed:
+
+```sh
+gradle :app:assembleDebug :app:lintDebug
+```
+
+The APK should be generated at `app/build/outputs/apk/debug/app-debug.apk`. The debug build is intended only for testing. For release distribution configure your own signing key, never commit it, and validate Play requirements and dependency/security updates.
+
+The build workflow is stored at the repository root, in .github/workflows/android.yml. It targets the android-preview branch, runs in the android/ directory, and uploads the APK as a GitHub Actions artifact when compilation succeeds.
+
+## Connect mail
+
+Open Accounts → Add IMAP / SMTP account and enter your provider's mail host names and password or provider-supported app password. Gmail preset supplies host names only, not Google's OAuth service. For Gmail, use a provider-supported app password if available; accounts requiring OAuth cannot yet connect. Do not enter credentials into source code or share them with the developer. A test mailbox is recommended before using a primary mailbox.
+
+Sent-folder copy is attempted after SMTP accepts the message. A failed copy is reported separately; do not resend solely because a Sent copy is missing. Providers that save outgoing messages themselves may produce duplicate Sent copies. If a connection fails while sending, verify with your provider before retrying.
+
+## Status and limitations
+
+This is an initial source implementation, not a compiled or production-tested application. Java syntax was parsed with JDK tooling and all Android resource XML was parsed; the original PNG icon was checked. Android dependency resolution, compilation, lint, runtime behaviour, IMAP/SMTP behaviour and device UI have **not** yet been verified because the execution environment does not have Android SDK or Gradle. No real mail account was connected or changed.
+
+Remaining desktop parity: Gmail OAuth, Google Calendar, contacts, reminders, tasks, labels, favourites, snoozing, full-mailbox search/pagination, attachments, rich-text compose, HTML formatting and signatures, offline mail storage, background sync and notifications. The current mail list is memory-only. Compose content must be manually saved as a draft before Android terminates the process. The app is not intended as a production-ready email client.
+
+Next phase: build and install a debug APK; verify all core flows using a test account; add Gmail OAuth (no embedded client secret), calendar/contacts, attachments and background sync, and then perform a dependency and privacy review before production release.
+
+## Project layout
+
+- `app/src/main/java/uk/co/mymail/android/MainActivity.java`: touch UI
+- `Account.java`: account validation and model
+- `Vault.java`: encrypted storage
+- `MailService.java`: IMAP and SMTP
+- `tools/ParseJava.java`: syntax-only check using the JDK
+- `.github/workflows/android.yml`: Android CI build template
+
+No secret values, email account data, signing keys, or APK are included.

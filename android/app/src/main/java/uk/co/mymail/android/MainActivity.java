@@ -1,0 +1,214 @@
+package uk.co.mymail.android;
+
+import android.app.*;
+import android.os.*;
+import android.content.*;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.text.*;
+import android.view.*;
+import android.widget.*;
+import org.json.*;
+import java.text.SimpleDateFormat;
+import java.util.*;
+import java.util.concurrent.*;
+import javax.mail.Flags;
+
+public class MainActivity extends Activity {
+    private final ExecutorService executor=Executors.newSingleThreadExecutor();
+    private final ArrayList<Account> accounts=new ArrayList<>();
+    private final ArrayList<MailService.Item> messages=new ArrayList<>();
+    private final ArrayList<String> errors=new ArrayList<>();
+    private Vault vault; private LinearLayout root,content,list,header; private TextView status;
+    private String screen="inbox",category="Inbox",accountFilter="",query="";
+    private boolean dark=false,loading=false,storageFailed=false; private int generation=0;
+    private int navy=0xff17273e,accent=0xff2563b0,paper,ink,muted,line,soft;
+    private EditText composeTo,composeSubject,composeBody; private Spinner composeAccount;
+    private String draftAccount="",draftTo="",draftSubject="",draftBody="";
+    private final String[] folders={"Inbox","Starred","Sent","Archive","Trash"};
+    interface Work<T>{T run()throws Exception;}
+    interface Done<T>{void done(T result);}
+    @Override public void onCreate(Bundle b){super.onCreate(b);vault=new Vault(this);
+        dark=getPreferences(0).getBoolean("dark",false);
+        try{
+            JSONArray a=new JSONArray(vault.get("accounts","[]"));for(int i=0;i<a.length();i++)accounts.add(Account.from(a.getJSONObject(i)));
+            JSONObject d=new JSONObject(vault.get("draft","{}"));draftAccount=d.optString("account");draftTo=d.optString("to");draftSubject=d.optString("subject");draftBody=d.optString("body");
+        }catch(Exception e){storageFailed=true;}
+        inbox();if(storageFailed)alert("Encrypted storage unavailable","Existing data could not be decrypted. Do not add or remove accounts until the storage problem is resolved.");else if(!accounts.isEmpty())refresh();
+    }
+    @Override public void onDestroy(){executor.shutdownNow();super.onDestroy();}
+    int dp(float n){return (int)(getResources().getDisplayMetrics().density*n+.5f);}
+    GradientDrawable bg(int c,float radius){GradientDrawable g=new GradientDrawable();g.setColor(c);g.setCornerRadius(dp(radius));return g;}
+    GradientDrawable outline(int c,float radius){GradientDrawable g=bg(c,radius);g.setStroke(dp(1),line);return g;}
+    void colors(){paper=dark?0xff121c29:0xffffffff;ink=dark?0xffe8eef7:0xff30353b;muted=dark?0xff9daec0:0xff687689;line=dark?0xff334253:0xffe0e6ee;soft=dark?0xff1d2c3f:0xfff0f5fb;}
+    TextView label(String s,int size,int c,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(c);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
+    LinearLayout column(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
+    LinearLayout row(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.HORIZONTAL);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
+    void pad(View v,int a,int b,int c,int d){v.setPadding(dp(a),dp(b),dp(c),dp(d));}
+    void weight(LinearLayout l,View v){l.addView(v,new LinearLayout.LayoutParams(0,-2,1));}
+    void fill(LinearLayout l,View v){l.addView(v,new LinearLayout.LayoutParams(-1,-2));}
+    void gap(LinearLayout l,int n){View v=new View(this);l.addView(v,new LinearLayout.LayoutParams(1,dp(n)));}
+    TextView action(String s,int color,Runnable run){TextView t=label(s,14,color,true);t.setGravity(Gravity.CENTER);t.setMinHeight(dp(48));pad(t,14,8,14,8);t.setClickable(true);t.setFocusable(true);t.setOnClickListener(v->run.run());return t;}
+    TextView primary(String s,Runnable run){TextView t=action(s,Color.WHITE,run);t.setBackground(bg(accent,12));return t;}
+    void separator(LinearLayout l){View v=new View(this);v.setBackgroundColor(line);l.addView(v,new LinearLayout.LayoutParams(-1,dp(1)));}
+    ScrollView scroll(LinearLayout child){ScrollView s=new ScrollView(this);s.setFillViewport(true);s.addView(child);return s;}
+    void base(String name,String title,boolean back){screen=name;generation++;colors();root=column();root.setBackgroundColor(paper);
+        if(Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());v.setPadding(i.left,i.top,i.right,i.bottom);return insets;});
+        getWindow().setStatusBarColor(navy);getWindow().setNavigationBarColor(navy);
+        setContentView(root);root.requestApplyInsets();
+        header=row();header.setBackgroundColor(navy);pad(header,4,3,6,3);
+        if(back)header.addView(action("‹",Color.WHITE,()->onBackPressed()));else header.addView(action("☰",Color.WHITE,this::navigation));
+        TextView h=label(title,23,Color.WHITE,true);weight(header,h);fill(root,header);
+        content=column();root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
+    }
+    void footer(String text,Runnable run){LinearLayout f=column();pad(f,16,8,16,12);f.setBackgroundColor(paper);fill(f,primary(text,run));fill(root,f);}
+    void alert(String title,String text){if(!isFinishing())new AlertDialog.Builder(this).setTitle(title).setMessage(text).setPositiveButton("OK",null).show();}
+    void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
+    <T>void task(String title,Work<T> work,Done<T> success,Runnable failure){
+        if(loading){toast("Please wait for the current operation");return;}loading=true;
+        ProgressDialog dialog=new ProgressDialog(this);dialog.setMessage(title);dialog.setCancelable(false);dialog.show();
+        executor.execute(()->{try{T result=work.run();runOnUiThread(()->{loading=false;if(isFinishing()||isDestroyed())return;dialog.dismiss();success.done(result);});}
+        catch(Exception e){runOnUiThread(()->{loading=false;if(isFinishing()||isDestroyed())return;dialog.dismiss();if(failure!=null)failure.run();alert("MyMail",safeError(e));});}});
+    }
+    String safeError(Exception e){String n=e.getClass().getSimpleName();if(e instanceof javax.mail.AuthenticationFailedException)return "Authentication failed. Check your email address, app password and provider settings.";
+        if(e instanceof javax.mail.MessagingException)return "Mail server operation failed ("+n+"). Check the connection, server settings and folder support.";
+        return "Operation failed ("+n+"). Your changes may be incomplete. Refresh before retrying.";
+    }
+    void navigation(){
+        List<String> options=new ArrayList<>(Arrays.asList(folders));options.add("Local draft");options.add("Accounts");options.add(dark?"Light appearance":"Dark appearance");
+        new AlertDialog.Builder(this).setTitle("MyMail").setItems(options.toArray(new String[0]),(d,i)->{
+            if(i<folders.length){category=folders[i];query="";messages.clear();errors.clear();inbox();refresh();}
+            else if(i==folders.length)compose(draftAccount,draftTo,draftSubject,draftBody);
+            else if(i==folders.length+1)settings();
+            else{dark=!dark;getPreferences(0).edit().putBoolean("dark",dark).apply();inbox();}
+        }).show();
+    }
+    void inbox(){
+        base("inbox","MyMail",false);
+        header.addView(action("↻",Color.WHITE,this::refresh));
+        LinearLayout top=column();pad(top,18,16,18,10);top.setBackgroundColor(soft);
+        LinearLayout title=row();weight(title,label(category,28,ink,true));title.addView(action("Accounts",accent,this::accountPicker));fill(top,title);
+        String sub=accountFilter.isEmpty()?"All accounts":accounts.stream().filter(a->a.id.equals(accountFilter)).map(a->a.email).findFirst().orElse("All accounts");
+        fill(top,label(sub,13,muted,false));gap(top,12);
+        EditText search=new EditText(this);search.setSingleLine();search.setTextColor(ink);search.setHintTextColor(muted);search.setTextSize(15);search.setHint("Search loaded messages");search.setBackground(outline(paper,12));pad(search,14,10,14,10);search.setText(query);fill(top,search);
+        status=label("",12,muted,false);pad(status,0,10,0,0);fill(top,status);fill(content,top);
+        list=column();ScrollView sc=scroll(list);content.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
+        search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int before,int c){query=s.toString();renderList();}public void afterTextChanged(Editable e){}});
+        footer("＋  Compose",()->compose("","","",""));renderList();
+    }
+    void accountPicker(){
+        List<String> opts=new ArrayList<>();opts.add("All accounts");for(Account a:accounts)opts.add(a.email);opts.add("Manage accounts");
+        new AlertDialog.Builder(this).setTitle("Choose mailbox").setItems(opts.toArray(new String[0]),(d,i)->{
+            if(i==opts.size()-1)settings();else{accountFilter=i==0?"":accounts.get(i-1).id;inbox();}
+        }).show();
+    }
+    void renderList(){
+        if(!screen.equals("inbox")||list==null)return;list.removeAllViews();
+        List<MailService.Item> items=new ArrayList<>();String q=query.toLowerCase(Locale.ROOT).trim();
+        for(MailService.Item m:messages)if((accountFilter.isEmpty()||m.account.id.equals(accountFilter))&&(q.isEmpty()||(m.subject+" "+m.sender+" "+m.address).toLowerCase(Locale.ROOT).contains(q)))items.add(m);
+        status.setText(items.size()+" loaded messages"+(errors.isEmpty()?"":" · "+errors.size()+" account(s) could not sync"));
+        if(!errors.isEmpty()){TextView t=action("View sync issues",accent,()->alert("Sync issues",String.join("\n",errors)));fill(list,t);}
+        if(accounts.isEmpty()||items.isEmpty()){
+            LinearLayout empty=column();empty.setGravity(Gravity.CENTER);pad(empty,24,55,24,24);
+            TextView icon=label("✉",46,muted,false);empty.addView(icon);gap(empty,12);
+            empty.addView(label(accounts.isEmpty()?"Connect your first account":"No messages to display",20,ink,true));gap(empty,8);
+            TextView hint=label(accounts.isEmpty()?"Add an IMAP / SMTP account to start reading mail.":"Refresh your mailbox or change the search.",14,muted,false);hint.setGravity(Gravity.CENTER);fill(empty,hint);gap(empty,18);
+            if(accounts.isEmpty())empty.addView(primary("Add account",this::addAccount));fill(list,empty);return;
+        }
+        SimpleDateFormat sdf=new SimpleDateFormat("d MMM",Locale.UK);
+        for(MailService.Item m:items){
+            LinearLayout card=row();pad(card,18,14,12,14);card.setBackgroundColor(m.read?paper:soft);
+            String initial=m.sender.isEmpty()?"?":m.sender.substring(0,1).toUpperCase(Locale.ROOT);
+            TextView avatar=label(initial,20,navy,true);avatar.setGravity(Gravity.CENTER);avatar.setBackground(bg(0xffa8bfdd,24));card.addView(avatar,new LinearLayout.LayoutParams(dp(46),dp(46)));
+            LinearLayout data=column();pad(data,12,0,5,0);LinearLayout first=row();TextView sender=label(m.sender,15,ink,!m.read);sender.setMaxLines(1);sender.setEllipsize(TextUtils.TruncateAt.END);weight(first,sender);first.addView(label(m.date>0?sdf.format(new Date(m.date)):"",11,muted,false));fill(data,first);
+            gap(data,4);TextView subject=label(m.subject,15,ink,!m.read);subject.setMaxLines(2);subject.setEllipsize(TextUtils.TruncateAt.END);fill(data,subject);gap(data,4);fill(data,label(m.account.email,11,muted,false));weight(card,data);
+            TextView star=action(m.starred?"★":"☆",m.starred?0xffb88726:muted,()->changeFlag(m,Flags.Flag.FLAGGED,!m.starred));star.setContentDescription(m.starred?"Unstar":"Star");card.addView(star);
+            card.setOnClickListener(v->openMessage(m));card.setFocusable(true);fill(list,card);separator(list);
+        }
+    }
+    void refresh(){
+        if(accounts.isEmpty()){renderList();return;}final ArrayList<Account> snapshot=new ArrayList<>(accounts);final String folder=category;
+        task("Refreshing "+folder+"…",()->{ArrayList<MailService.Item> found=new ArrayList<>();ArrayList<String> failures=new ArrayList<>();
+            for(Account a:snapshot)try{found.addAll(MailService.list(a,folder));}catch(Exception e){failures.add(a.email+" — "+safeError(e));}
+            found.sort((a,b)->Long.compare(b.date,a.date));return new Object[]{found,failures};
+        },result->{if(!category.equals(folder))return;messages.clear();messages.addAll((List<MailService.Item>)result[0]);errors.clear();errors.addAll((List<String>)result[1]);renderList();},null);
+    }
+    void changeFlag(MailService.Item m,Flags.Flag f,boolean value){
+        task("Updating message…",()->{MailService.flag(m,f,value);return true;},r->{if(f==Flags.Flag.FLAGGED)m.starred=value;else m.read=value;renderList();},null);
+    }
+    void openMessage(MailService.Item m){
+        task("Loading message…",()->MailService.body(m),body->{m.read=true;reader(m,body);},null);
+    }
+    void reader(MailService.Item m,String body){
+        base("reader","Message",true);header.addView(action("⋮",Color.WHITE,()->messageActions(m,body)));
+        LinearLayout panel=column();pad(panel,20,22,20,24);
+        fill(panel,label(m.subject,26,ink,true));gap(panel,18);fill(panel,label(m.sender,17,ink,true));fill(panel,label(m.address,13,muted,false));gap(panel,8);fill(panel,label(m.account.email,12,muted,false));gap(panel,16);separator(panel);gap(panel,16);
+        TextView text=label(body,16,ink,false);text.setTextIsSelectable(true);text.setLineSpacing(dp(4),1);fill(panel,text);
+        content.addView(scroll(panel),new LinearLayout.LayoutParams(-1,0,1));footer("Reply",()->compose(m.account.id,m.address,m.subject.toLowerCase(Locale.ROOT).startsWith("re:")?m.subject:"Re: "+m.subject,"\n\n— Original message —\n"+body));
+    }
+    void messageActions(MailService.Item m,String body){
+        String[] opts={m.starred?"Unstar":"Star","Mark unread","Archive",category.equals("Trash")?"Restore to Inbox":"Move to Trash","Forward"};
+        new AlertDialog.Builder(this).setTitle("Message actions").setItems(opts,(d,i)->{
+            if(i==0)task("Updating message…",()->{MailService.flag(m,Flags.Flag.FLAGGED,!m.starred);return true;},r->{m.starred=!m.starred;reader(m,body);},null);
+            if(i==1)task("Updating message…",()->{MailService.flag(m,Flags.Flag.SEEN,false);return true;},r->{m.read=false;inbox();},null);
+            if(i==2||i==3){String target=i==2?"Archive":category.equals("Trash")?"Inbox":"Trash";new AlertDialog.Builder(this).setTitle("Move message to "+target+"?").setNegativeButton("Cancel",null).setPositiveButton("Move",(a,b)->task("Moving message…",()->{MailService.move(m,target);return true;},r->{messages.remove(m);inbox();},null)).show();}
+            if(i==4)compose(m.account.id,"","Fwd: "+m.subject,"\n\n— Forwarded message —\n"+body);
+        }).show();
+    }
+    EditText field(LinearLayout parent,String title,String value,int input){
+        fill(parent,label(title,13,muted,true));gap(parent,5);EditText e=new EditText(this);e.setText(value);e.setInputType(input);e.setTextSize(16);e.setTextColor(ink);e.setHintTextColor(muted);e.setBackground(outline(paper,10));pad(e,12,10,12,10);fill(parent,e);gap(parent,12);return e;
+    }
+    void settings(){
+        base("settings","Accounts",true);LinearLayout panel=column();pad(panel,20,18,20,20);
+        fill(panel,label("Connected accounts",21,ink,true));gap(panel,12);
+        for(Account a:accounts){LinearLayout item=row();pad(item,10,9,5,9);item.setBackground(bg(soft,10));LinearLayout descr=column();fill(descr,label(a.email,15,ink,true));fill(descr,label(a.imap,12,muted,false));weight(item,descr);item.addView(action("Remove",accent,()->remove(a)));fill(panel,item);gap(panel,8);}
+        if(accounts.isEmpty())fill(panel,label("No accounts connected.",15,muted,false));gap(panel,15);fill(panel,primary("Add IMAP / SMTP account",this::addAccount));gap(panel,20);
+        fill(panel,label("Appearance",18,ink,true));Switch sw=new Switch(this);sw.setText("Dark mode");sw.setTextColor(ink);sw.setChecked(dark);sw.setOnCheckedChangeListener((v,c)->{dark=c;getPreferences(0).edit().putBoolean("dark",c).apply();settings();});fill(panel,sw);gap(panel,20);
+        fill(panel,label("MyMail Android 0.1.0",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
+    }
+    void saveAccounts()throws Exception{JSONArray arr=new JSONArray();for(Account a:accounts)arr.put(a.json());vault.put("accounts",arr.toString());}
+    void remove(Account a){if(storageFailed)return;new AlertDialog.Builder(this).setTitle("Remove "+a.email+"?").setMessage("This removes the account and saved credentials from this phone, not your server mailbox.").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,i)->{
+        int index=accounts.indexOf(a);accounts.remove(a);try{saveAccounts();}catch(Exception e){accounts.add(index,a);alert("Could not remove account","Encrypted storage could not be updated.");return;}
+        messages.removeIf(m->m.account.id.equals(a.id));if(accountFilter.equals(a.id))accountFilter="";settings();
+    }).show();}
+    void addAccount(){
+        if(storageFailed){alert("Storage unavailable","Cannot safely save account data.");return;}
+        base("add","Add account",true);LinearLayout form=column();pad(form,20,18,20,18);
+        fill(form,label("Connect your mailbox",22,ink,true));gap(form,6);fill(form,label("Use your provider's app password where required. Passwords are stored in Android Keystore-encrypted storage.",14,muted,false));gap(form,18);
+        EditText email=field(form,"Email address","",android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        EditText pass=field(form,"Password or app password","",android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText imap=field(form,"IMAP server (TLS port 993)","",android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        EditText smtp=field(form,"SMTP server","",android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        EditText port=field(form,"SMTP port (465 TLS / 587 STARTTLS)","587",android.text.InputType.TYPE_CLASS_NUMBER);
+        fill(form,action("Use Gmail server settings",accent,()->{imap.setText("imap.gmail.com");smtp.setText("smtp.gmail.com");port.setText("587");}));
+        fill(content,scroll(form));footer("Verify & connect",()->{
+            try{Account a=new Account(email.getText().toString(),pass.getText().toString(),imap.getText().toString(),smtp.getText().toString(),Integer.parseInt(port.getText().toString()));
+                if(accounts.stream().anyMatch(x->x.email.equalsIgnoreCase(a.email)))throw new IllegalArgumentException("This email is already connected.");
+                task("Verifying IMAP and SMTP…",()->{MailService.verify(a);return a;},verified->{accounts.add(verified);try{saveAccounts();}catch(Exception e){accounts.remove(verified);alert("Account not saved","Encrypted storage could not be updated.");return;}category="Inbox";accountFilter="";inbox();refresh();},null);
+            }catch(IllegalArgumentException e){alert("Check account details",e.getMessage());}
+        });
+    }
+    void compose(String id,String to,String subject,String body){
+        if(accounts.isEmpty()){alert("Connect an account","Add an account before composing mail.");return;}
+        base("compose","New message",true);
+        LinearLayout form=column();pad(form,18,17,18,18);fill(form,label("From",13,muted,true));
+        composeAccount=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,accounts.stream().map(a->a.email).toArray(String[]::new)){@Override public View getView(int p,View v,ViewGroup parent){TextView t=(TextView)super.getView(p,v,parent);t.setTextColor(ink);pad(t,12,10,12,10);return t;}@Override public View getDropDownView(int p,View v,ViewGroup parent){TextView t=(TextView)super.getDropDownView(p,v,parent);t.setTextColor(ink);t.setBackgroundColor(paper);pad(t,12,12,12,12);return t;}};adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);composeAccount.setAdapter(adapter);for(int i=0;i<accounts.size();i++)if(accounts.get(i).id.equals(id))composeAccount.setSelection(i);fill(form,composeAccount);gap(form,14);
+        composeTo=field(form,"To",to,android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);composeSubject=field(form,"Subject",subject,android.text.InputType.TYPE_CLASS_TEXT);
+        composeBody=field(form,"Message",body,android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);composeBody.setGravity(Gravity.TOP);composeBody.setMinLines(10);
+        content.addView(scroll(form),new LinearLayout.LayoutParams(-1,0,1));header.addView(action("Save draft",Color.WHITE,()->{if(saveDraft())inbox();}));footer("Send message",this::confirmSend);
+    }
+    boolean saveDraft(){
+        try{if(storageFailed)throw new IllegalStateException();Account a=accounts.get(composeAccount.getSelectedItemPosition());String to=composeTo.getText().toString(),s=composeSubject.getText().toString(),b=composeBody.getText().toString();vault.put("draft",new JSONObject().put("account",a.id).put("to",to).put("subject",s).put("body",b).toString());draftAccount=a.id;draftTo=to;draftSubject=s;draftBody=b;toast("Draft saved on this phone");return true;}catch(Exception e){alert("Draft not saved","Encrypted storage is unavailable.");return false;}
+    }
+    void confirmSend(){
+        Account a=accounts.get(composeAccount.getSelectedItemPosition());String to=composeTo.getText().toString().trim(),subject=composeSubject.getText().toString(),body=composeBody.getText().toString();
+        try{if(javax.mail.internet.InternetAddress.parse(to,true).length==0)throw new IllegalArgumentException();for(javax.mail.internet.InternetAddress x:javax.mail.internet.InternetAddress.parse(to,true))x.validate();}catch(Exception e){alert("Recipient required","Enter a valid recipient email address.");return;}
+        new AlertDialog.Builder(this).setTitle("Send this message?").setMessage("From: "+a.email+"\nTo: "+to).setNegativeButton("Cancel",null).setPositiveButton("Send",(d,i)->task("Sending message…",()->MailService.send(a,to,subject,body),copied->{
+            if(draftAccount.equals(a.id)&&draftTo.equals(to)&&draftSubject.equals(subject)&&draftBody.equals(body))try{vault.put("draft","{}");draftAccount=draftTo=draftSubject=draftBody="";}catch(Exception e){toast("Sent, but the local draft could not be removed");}
+            inbox();toast(copied?"Message sent":"Message sent; Sent-folder copy could not be saved");
+        },null)).show();
+    }
+    @Override public void onBackPressed(){if(loading)return;if(screen.equals("compose"))new AlertDialog.Builder(this).setTitle("Leave message?").setItems(new String[]{"Save local draft","Discard changes","Keep writing"},(d,i)->{if(i==0&&saveDraft()||i==1)inbox();}).show();else if(screen.equals("add"))settings();else if(!screen.equals("inbox"))inbox();else super.onBackPressed();}
+}
