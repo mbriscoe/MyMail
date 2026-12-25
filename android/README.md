@@ -1,10 +1,16 @@
-# MyMail for Android — development preview 0.1.3
+# MyMail for Android — development preview 0.1.4
 
 A separate, standalone native Android adaptation of Mark's MyMail Windows desktop project (https://github.com/mbriscoe/MyMail), reviewed at commit 73e8e7db5971cdcfc49a431eed6c72c2ac9f7f3e. This version uses the original icon and navy/blue palette. No desktop project files have been changed. The application communicates directly with mail providers rather than exposing the original desktop's local single-user server.
 
 ## Choosing a mailbox
 
 With two or more connected accounts, scroll the row above search and tap an address or All accounts. The current folder and search are retained when switching. Message counts refer to loaded, filtered mail only. Refresh still checks all connected accounts. A new message defaults to the selected account, or the first account in the unified view. Replies, forwards and saved drafts retain their original sender where available. The app remembers your choice across restarts and initially opens the first mailbox on upgrade. Adding an account selects it. The one local draft remains shared.
+
+## Message list controls
+
+Tap the star to star or unstar, the flag to mark or unmark Important, or the envelope to switch between read and unread. A filled flag indicates an important message. The blue closed envelope indicates unread mail. Long-press an icon for its action.
+
+Important messages appear first in each loaded list, including search results and All accounts. Each group is sorted newest first. Stars and read status sync via IMAP. Important is saved on this device per account and cleared when the account is removed. MyMail remembers it by a digest of the message ID. If a message has no ID, the flag is specific to its folder and IMAP UID.
 
 ## Features
 

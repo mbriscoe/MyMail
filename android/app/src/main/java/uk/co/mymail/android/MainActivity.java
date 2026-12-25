@@ -151,10 +151,68 @@ public class MainActivity extends Activity {
             if(i==opts.size()-1)settings();else switchMailbox(i==0?"":accounts.get(i-1).id);
         }).show();
     }
+    SharedPreferences importanceFor(Account account){
+        return getSharedPreferences("important-"+account.id,MODE_PRIVATE);
+    }
+    void toggleImportant(MailService.Item item){
+        boolean important=!item.important;
+        SharedPreferences.Editor edit=importanceFor(item.account).edit();
+        if(important)edit.putBoolean(item.importanceKey,true);
+        else edit.remove(item.importanceKey);
+        edit.apply();
+        for(MailService.Item m:messages){
+            if(m.account.id.equals(item.account.id)&&m.importanceKey.equals(item.importanceKey))
+                m.important=important;
+        }
+        renderList();
+        Toast.makeText(this,important?"Marked important":"Removed importance",Toast.LENGTH_SHORT).show();
+    }
+    void messageButton(LinearLayout parent,int icon,int tint,String action,Runnable run){
+        ImageButton button=new ImageButton(this);
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x302563b0),null,bg(Color.WHITE,24)));
+        button.setScaleType(ImageView.ScaleType.CENTER);
+        button.setImageResource(icon);
+        button.setColorFilter(tint);
+        button.setContentDescription(action);
+        button.setTooltipText(action);
+        button.setOnClickListener(v->run.run());
+        parent.addView(button,new LinearLayout.LayoutParams(dp(48),dp(48)));
+    }
+    LinearLayout messageActionsRow(MailService.Item m){
+        LinearLayout actions=row();
+        if(accountFilter.isEmpty()&&accounts.size()>1){
+            TextView address=label(m.account.email,11,muted,false);
+            address.setSingleLine(true);
+            address.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            weight(actions,address);
+        }else weight(actions,new Space(this));
+        messageButton(actions,m.starred?R.drawable.ic_star_filled:R.drawable.ic_star,
+            m.starred?(dark?0xffffce61:0xffa36a00):muted,m.starred?"Unstar":"Star",
+            ()->changeFlag(m,Flags.Flag.FLAGGED,!m.starred));
+        messageButton(actions,m.important?R.drawable.ic_flag_filled:R.drawable.ic_flag,
+            m.important?(dark?0xffff9978:0xffc43d16):muted,m.important?"Remove importance":"Mark important",
+            ()->toggleImportant(m));
+        messageButton(actions,m.read?R.drawable.ic_mail_open:R.drawable.ic_mail_unread,
+            m.read?muted:(dark?0xff95c6ff:accent),m.read?"Mark unread":"Mark read",
+            ()->changeFlag(m,Flags.Flag.SEEN,!m.read));
+        return actions;
+    }
+    List<MailService.Item> visibleMessages(){
+        List<MailService.Item> items=new ArrayList<>();String q=query.toLowerCase(Locale.ROOT).trim();
+        for(MailService.Item m:messages){
+            if(!accountFilter.isEmpty()&&!m.account.id.equals(accountFilter))continue;
+            if(category.equals("Starred")&&!m.starred)continue;
+            if(!q.isEmpty()&&!(m.subject+" "+m.sender+" "+m.address).toLowerCase(Locale.ROOT).contains(q))continue;
+            items.add(m);
+        }
+        items.sort((a,b)->a.important==b.important
+            ? Long.compare(b.date,a.date) : Boolean.compare(b.important,a.important));
+        return items;
+    }
     void renderList(){
         if(!screen.equals("inbox")||list==null)return;list.removeAllViews();
-        List<MailService.Item> items=new ArrayList<>();String q=query.toLowerCase(Locale.ROOT).trim();
-        for(MailService.Item m:messages)if((accountFilter.isEmpty()||m.account.id.equals(accountFilter))&&(q.isEmpty()||(m.subject+" "+m.sender+" "+m.address).toLowerCase(Locale.ROOT).contains(q)))items.add(m);
+        List<MailService.Item> items=visibleMessages();
         List<String> issues=new ArrayList<>();
         for(Account a:accounts)if((accountFilter.isEmpty()||accountFilter.equals(a.id))&&errors.containsKey(a.id))
             issues.add(errors.get(a.id));
@@ -172,12 +230,13 @@ public class MainActivity extends Activity {
         TextView guide=label(swipeHint,12,muted,false);pad(guide,18,9,18,9);fill(list,guide);
         SimpleDateFormat sdf=new SimpleDateFormat("d MMM",Locale.UK);
         for(MailService.Item m:items){
-            LinearLayout card=row();pad(card,18,14,12,14);card.setBackgroundColor(m.read?paper:soft);
+            LinearLayout card=column();pad(card,16,12,8,0);card.setBackgroundColor(m.read?paper:soft);
+            LinearLayout summary=row();
             String initial=m.sender.isEmpty()?"?":m.sender.substring(0,1).toUpperCase(Locale.ROOT);
-            TextView avatar=label(initial,20,navy,true);avatar.setGravity(Gravity.CENTER);avatar.setBackground(bg(0xffa8bfdd,24));card.addView(avatar,new LinearLayout.LayoutParams(dp(46),dp(46)));
+            TextView avatar=label(initial,20,navy,true);avatar.setGravity(Gravity.CENTER);avatar.setBackground(bg(0xffa8bfdd,24));summary.addView(avatar,new LinearLayout.LayoutParams(dp(46),dp(46)));
             LinearLayout data=column();pad(data,12,0,5,0);LinearLayout first=row();TextView sender=label(m.sender,15,ink,!m.read);sender.setMaxLines(1);sender.setEllipsize(TextUtils.TruncateAt.END);weight(first,sender);first.addView(label(m.date>0?sdf.format(new Date(m.date)):"",11,muted,false));fill(data,first);
-            gap(data,4);TextView subject=label(m.subject,15,ink,!m.read);subject.setMaxLines(2);subject.setEllipsize(TextUtils.TruncateAt.END);fill(data,subject);if(accountFilter.isEmpty()&&accounts.size()>1){gap(data,4);fill(data,label(m.account.email,11,muted,false));}weight(card,data);
-            TextView star=action(m.starred?"★":"☆",m.starred?0xffb88726:muted,()->changeFlag(m,Flags.Flag.FLAGGED,!m.starred));star.setContentDescription(m.starred?"Unstar":"Star");card.addView(star);
+            gap(data,4);TextView subject=label(m.subject,15,ink,!m.read);subject.setMaxLines(2);subject.setEllipsize(TextUtils.TruncateAt.END);fill(data,subject);
+            weight(summary,data);fill(card,summary);fill(card,messageActionsRow(m));
             card.setOnClickListener(v->openMessage(m));card.setFocusable(true);
             SwipeRow swipe=new SwipeRow(this,card,!category.equals("Trash"),!category.equals("Archive"),
                 ()->swipeMove(m,"Trash"),()->swipeMove(m,"Archive"));
@@ -192,8 +251,13 @@ public class MainActivity extends Activity {
     void refresh(){
         if(accounts.isEmpty()){renderList();return;}final ArrayList<Account> snapshot=new ArrayList<>(accounts);final String folder=category;
         task("Refreshing "+folder+"…",()->{ArrayList<MailService.Item> found=new ArrayList<>();Map<String,String> failures=new LinkedHashMap<>();
-            for(Account a:snapshot)try{found.addAll(MailService.list(a,folder));}catch(Exception e){failures.put(a.id,a.email+" — "+safeError(e));}
-            found.sort((a,b)->Long.compare(b.date,a.date));return new Object[]{found,failures};
+            for(Account a:snapshot)try{
+                List<MailService.Item> mail=MailService.list(a,folder);
+                SharedPreferences importance=importanceFor(a);
+                for(MailService.Item m:mail)m.important=importance.getBoolean(m.importanceKey,false);
+                found.addAll(mail);
+            }catch(Exception e){failures.put(a.id,a.email+" — "+safeError(e));}
+            return new Object[]{found,failures};
         },result->{if(!category.equals(folder))return;messages.clear();messages.addAll((List<MailService.Item>)result[0]);errors.clear();errors.putAll((Map<String,String>)result[1]);renderList();},null);
     }
     void changeFlag(MailService.Item m,Flags.Flag f,boolean value){
@@ -227,11 +291,12 @@ public class MainActivity extends Activity {
         for(Account a:accounts){LinearLayout item=row();pad(item,10,9,5,9);item.setBackground(bg(soft,10));LinearLayout descr=column();fill(descr,label(a.email,15,ink,true));fill(descr,label(a.imap,12,muted,false));weight(item,descr);item.addView(action("Remove",accent,()->remove(a)));fill(panel,item);gap(panel,8);}
         if(accounts.isEmpty())fill(panel,label("No accounts connected.",15,muted,false));gap(panel,15);fill(panel,primary("Add IMAP / SMTP account",this::addAccount));gap(panel,20);
         fill(panel,label("Appearance",18,ink,true));Switch sw=new Switch(this);sw.setText("Dark mode");sw.setTextColor(ink);sw.setChecked(dark);sw.setOnCheckedChangeListener((v,c)->{dark=c;getPreferences(0).edit().putBoolean("dark",c).apply();settings();});fill(panel,sw);gap(panel,20);
-        fill(panel,label("MyMail Android 0.1.3",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
+        fill(panel,label("MyMail Android 0.1.4",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
     }
     void saveAccounts()throws Exception{JSONArray arr=new JSONArray();for(Account a:accounts)arr.put(a.json());vault.put("accounts",arr.toString());}
     void remove(Account a){if(storageFailed)return;new AlertDialog.Builder(this).setTitle("Remove "+a.email+"?").setMessage("This removes the account and saved credentials from this phone, not your server mailbox.").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,i)->{
         int index=accounts.indexOf(a);accounts.remove(a);try{saveAccounts();}catch(Exception e){accounts.add(index,a);alert("Could not remove account","Encrypted storage could not be updated.");return;}
+        importanceFor(a).edit().clear().apply();
         messages.removeIf(m->m.account.id.equals(a.id));errors.remove(a.id);
         if(accountFilter.equals(a.id))rememberMailbox(accounts.isEmpty()?"":accounts.get(0).id);
         settings();

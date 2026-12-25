@@ -8,6 +8,22 @@ import android.text.Html;
 final class MailService {
     static final class Item {
         Account account; String folder, sender, address, subject, preview=""; long uid, validity, date; boolean read, starred;
+        String importanceKey;
+        boolean important;
+    }
+    // Prefer the Message-ID from the IMAP envelope so moving mail keeps its local flag.
+    // Store only a digest, scoped to this account by the caller.
+    static String importanceKey(Item item, Message message) throws java.security.NoSuchAlgorithmException {
+        String id=null;
+        if(message instanceof MimeMessage){
+            try{ id=((MimeMessage)message).getMessageID(); }catch(MessagingException ignored){}
+        }
+        String identity=id==null||id.trim().isEmpty()
+            ? "uid:"+item.folder+":"+item.validity+":"+item.uid
+            : "id:"+id.trim();
+        byte[] digest=java.security.MessageDigest.getInstance("SHA-256")
+            .digest(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return Base64.getEncoder().encodeToString(digest);
     }
     static Session session(Account a) {
         Properties p=new Properties();
@@ -51,6 +67,7 @@ final class MailService {
             for(Message m:ms){
                 Item x=new Item();x.account=a;x.folder=f.getFullName();x.uid=f.getUID(m);x.validity=f.getUIDValidity();x.read=m.isSet(Flags.Flag.SEEN);x.starred=m.isSet(Flags.Flag.FLAGGED);
                 if(category.equals("Starred")&&!x.starred)continue;
+                x.importanceKey=importanceKey(x,m);
                 Address[] from=m.getFrom();Address[] addresses=category.equals("Sent")?m.getRecipients(Message.RecipientType.TO):from;
                 InternetAddress sender=addresses!=null&&addresses.length>0&&addresses[0] instanceof InternetAddress?(InternetAddress)addresses[0]:null;
                 x.address=sender==null?"":sender.getAddress();x.sender=sender==null?"Unknown sender":sender.getPersonal()==null?x.address:sender.getPersonal();
