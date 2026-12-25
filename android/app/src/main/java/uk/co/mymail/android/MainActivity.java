@@ -9,6 +9,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.*;
 import android.view.*;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import org.json.*;
 import java.text.SimpleDateFormat;
@@ -73,10 +75,30 @@ public class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());v.setPadding(i.left,i.top,i.right,i.bottom);return insets;});
         getWindow().setStatusBarColor(navy);getWindow().setNavigationBarColor(navy);
         setContentView(root);root.requestApplyInsets();
-        header=row();header.setBackgroundColor(navy);pad(header,4,3,6,3);
-        if(back)header.addView(action("‹",Color.WHITE,()->onBackPressed()));else header.addView(action("☰",Color.WHITE,this::navigation));
-        TextView h=label(title,23,Color.WHITE,true);weight(header,h);fill(root,header);
+        header=row();header.setBackgroundColor(navy);pad(header,2,0,2,0);
+        if(back)toolbarAction(R.drawable.ic_back,"Back",this::onBackPressed);
+        else toolbarAction(R.drawable.ic_menu,"Folders and settings",this::navigation);
+        TextView h=label(title,19,Color.WHITE,true);
+        h.setSingleLine(true);h.setEllipsize(TextUtils.TruncateAt.END);
+        weight(header,h);fill(root,header);
         content=column();root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
+    }
+    void toolbarAction(int icon,String description,Runnable action){
+        ImageButton button=iconButton(header,icon,Color.WHITE,description);
+        button.setOnClickListener(v->action.run());
+    }
+    ImageButton iconButton(LinearLayout parent,int icon,int tint,String description){
+        ImageButton button=new ImageButton(this);
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(parent==header||dark?0x30ffffff:0x302563b0),
+            null,bg(Color.WHITE,24)));
+        button.setScaleType(ImageView.ScaleType.CENTER);
+        button.setImageResource(icon);
+        button.setColorFilter(tint);
+        button.setContentDescription(description);
+        button.setTooltipText(description);
+        parent.addView(button,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        return button;
     }
     void footer(String text,Runnable run){LinearLayout f=column();pad(f,16,8,16,12);f.setBackgroundColor(paper);fill(f,primary(text,run));fill(root,f);}
     void alert(String title,String text){if(!isFinishing())new AlertDialog.Builder(this).setTitle(title).setMessage(text).setPositiveButton("OK",null).show();}
@@ -111,25 +133,25 @@ public class MainActivity extends Activity {
         inbox();
     }
     TextView unreadBadge(String id,boolean selected){
-        TextView badge=label("…",13,selected?accent:Color.WHITE,true);
+        TextView badge=label("…",12,selected?accent:Color.WHITE,true);
         badge.setGravity(Gravity.CENTER);
         badge.setSingleLine(true);
-        badge.setMinWidth(dp(26));badge.setMinHeight(dp(26));
-        pad(badge,6,2,6,2);
+        badge.setMinWidth(dp(21));badge.setMinHeight(dp(21));
+        pad(badge,5,1,5,1);
         badge.setBackground(bg(selected?Color.WHITE:accent,18));
         unreadBadges.put(id,badge);
         return badge;
     }
     LinearLayout mailboxLabel(String id,String name,boolean selected){
         LinearLayout tab=row();
-        TextView address=label(name,14,selected?Color.WHITE:ink,true);
+        TextView address=label(name,13,selected?Color.WHITE:ink,true);
         address.setSingleLine(true);
         address.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         int width=getResources().getDisplayMetrics().widthPixels;
         address.setMaxWidth(Math.max(dp(100),Math.min(dp(236),width-dp(146))));
         tab.addView(address);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);
-        lp.setMarginStart(dp(8));
+        lp.setMarginStart(dp(6));
         tab.addView(unreadBadge(id,selected),lp);
         return tab;
     }
@@ -140,10 +162,11 @@ public class MainActivity extends Activity {
         tab.setOnClickListener(v->switchMailbox(id));
         tab.setFocusable(true);
         tab.setSelected(selected);
-        tab.setBackground(selected?bg(accent,24):outline(paper,24));
-        pad(tab,14,6,10,6);
+        tab.setBackground(new android.graphics.drawable.InsetDrawable(
+            selected?bg(accent,20):outline(paper,20),0,dp(7),0,dp(7)));
+        pad(tab,10,10,7,10);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);
-        if(tabs.getChildCount()>0)lp.setMarginStart(dp(8));
+        if(tabs.getChildCount()>0)lp.setMarginStart(dp(5));
         tabs.addView(tab,lp);
         if(selected)strip.post(()->{
             if(strip.isAttachedToWindow())strip.scrollTo(Math.max(0,tab.getLeft()-(strip.getWidth()-tab.getWidth())/2),0);
@@ -154,7 +177,8 @@ public class MainActivity extends Activity {
         if(accounts.isEmpty())return;
         if(accounts.size()==1){
             Account a=accounts.get(0);
-            fill(top,mailboxLabel(a.id,a.email,false));
+            LinearLayout single=mailboxLabel(a.id,a.email,false);
+            pad(single,4,8,0,0);fill(top,single);
         }else{
             HorizontalScrollView strip=new HorizontalScrollView(this);
             strip.setHorizontalScrollBarEnabled(false);
@@ -164,48 +188,81 @@ public class MainActivity extends Activity {
             for(Account a:accounts)addMailboxTab(tabs,strip,a.id,a.email);
             fill(top,strip);
         }
-        gap(top,10);
     }
-    void styleUnreadFilter(ToggleButton button){
-        button.setTextColor(unreadOnly?Color.WHITE:ink);
-        button.setBackground(unreadOnly?bg(accent,24):outline(paper,24));
+    void styleUnreadFilter(ImageButton button){
+        String action=unreadOnly?"Show all messages":"Unread only";
+        button.setSelected(unreadOnly);
+        button.setContentDescription(action);
+        button.setTooltipText(action);
+        button.setImageResource(unreadOnly?R.drawable.ic_filter_checked:R.drawable.ic_filter);
+        button.setColorFilter(unreadOnly?Color.WHITE:ink);
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x4089b8eb),
+            new android.graphics.drawable.InsetDrawable(bg(unreadOnly?accent:Color.TRANSPARENT,18),dp(6)),
+            bg(Color.WHITE,24)));
     }
-    ToggleButton unreadFilter(ScrollView messagesView){
-        ToggleButton button=new ToggleButton(this);
-        button.setTextOff("Unread only");
-        button.setTextOn("✓ Unread only");
-        button.setContentDescription("Unread only");
-        button.setAllCaps(false);
-        button.setTextSize(14);
-        button.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        button.setMinHeight(dp(48));
-        button.setBackgroundTintList(null);
-        button.setChecked(unreadOnly);
+    void unreadFilter(LinearLayout bar,ScrollView messagesView){
+        ImageButton button=iconButton(bar,R.drawable.ic_filter,ink,"Unread only");
         styleUnreadFilter(button);
-        pad(button,14,6,14,6);
-        button.setOnCheckedChangeListener((view,checked)->{
-            unreadOnly=checked;
+        button.setOnClickListener(v->{
+            unreadOnly=!unreadOnly;
             styleUnreadFilter(button);
             renderList();
             messagesView.scrollTo(0,0);
         });
-        return button;
+    }
+    void searchBar(LinearLayout top,ScrollView messagesView){
+        LinearLayout bar=row();
+        status=label("",12,muted,false);pad(status,4,0,0,0);weight(bar,status);
+        EditText search=new EditText(this);
+        search.setSingleLine(true);search.setTextColor(ink);search.setHintTextColor(muted);
+        search.setTextSize(14);search.setHint("Search loaded mail");
+        search.setBackground(outline(paper,10));pad(search,10,7,10,7);
+        search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        search.setText(query);search.setSelection(query.length());weight(bar,search);
+        ImageButton find=iconButton(bar,R.drawable.ic_search,ink,"Search messages");
+        Runnable update=()->{
+            boolean open=search.getVisibility()==View.VISIBLE;
+            status.setVisibility(open?View.GONE:View.VISIBLE);
+            String action=open?"Clear and close search":"Search messages";
+            find.setImageResource(open?R.drawable.ic_close:R.drawable.ic_search);
+            find.setContentDescription(action);find.setTooltipText(action);
+        };
+        search.setVisibility(query.isEmpty()?View.GONE:View.VISIBLE);
+        update.run();
+        search.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int st,int c,int a){}
+            public void onTextChanged(CharSequence s,int st,int before,int c){
+                query=s.toString();renderList();messagesView.scrollTo(0,0);
+            }
+            public void afterTextChanged(Editable e){}
+        });
+        find.setOnClickListener(v->{
+            InputMethodManager keyboard=getSystemService(InputMethodManager.class);
+            if(search.getVisibility()==View.VISIBLE){
+                if(keyboard!=null)keyboard.hideSoftInputFromWindow(search.getWindowToken(),0);
+                search.setText("");search.clearFocus();search.setVisibility(View.GONE);
+            }else{
+                search.setVisibility(View.VISIBLE);search.requestFocus();
+                if(keyboard!=null)search.post(()->keyboard.showSoftInput(search,InputMethodManager.SHOW_IMPLICIT));
+            }
+            update.run();
+        });
+        unreadFilter(bar,messagesView);
+        fill(top,bar);
     }
     void inbox(){
-        base("inbox","MyMail",false);
-        header.addView(action("↻",Color.WHITE,this::refresh));
-        LinearLayout top=column();pad(top,18,16,18,10);top.setBackgroundColor(soft);
-        LinearLayout title=row();weight(title,label(category,28,ink,true));title.addView(action("Accounts",accent,this::accountPicker));fill(top,title);
+        base("inbox",category,false);
+        toolbarAction(R.drawable.ic_accounts,"Accounts",this::accountPicker);
+        toolbarAction(R.drawable.ic_refresh,"Refresh",this::refresh);
+        toolbarAction(R.drawable.ic_compose,"Compose",()->compose(accountFilter,"","",""));
+        LinearLayout top=column();pad(top,10,0,6,0);top.setBackgroundColor(soft);
         showMailboxes(top);
-        EditText search=new EditText(this);search.setSingleLine();search.setTextColor(ink);search.setHintTextColor(muted);search.setTextSize(15);search.setHint("Search loaded messages");search.setBackground(outline(paper,12));pad(search,14,10,14,10);search.setText(query);fill(top,search);
         list=column();ScrollView sc=scroll(list);
-        LinearLayout filters=row();pad(filters,0,8,0,0);
-        status=label("",12,muted,false);pad(status,0,0,8,0);weight(filters,status);
-        if(!accounts.isEmpty())filters.addView(unreadFilter(sc));
-        fill(top,filters);fill(content,top);
+        searchBar(top,sc);
+        if(!accounts.isEmpty()){fill(content,top);separator(content);}
         content.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
-        search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int before,int c){query=s.toString();renderList();}public void afterTextChanged(Editable e){}});
-        footer("＋  Compose",()->compose(accountFilter,"","",""));renderList();
+        renderList();
     }
     void accountPicker(){
         List<String> opts=new ArrayList<>();opts.add("All accounts");for(Account a:accounts)opts.add(a.email);opts.add("Manage accounts");
@@ -230,25 +287,13 @@ public class MainActivity extends Activity {
         Toast.makeText(this,important?"Marked important":"Removed importance",Toast.LENGTH_SHORT).show();
     }
     void messageButton(LinearLayout parent,int icon,int tint,String action,Runnable run){
-        ImageButton button=new ImageButton(this);
-        button.setBackground(new android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(0x302563b0),null,bg(Color.WHITE,24)));
-        button.setScaleType(ImageView.ScaleType.CENTER);
-        button.setImageResource(icon);
-        button.setColorFilter(tint);
-        button.setContentDescription(action);
-        button.setTooltipText(action);
+        ImageButton button=iconButton(parent,icon,tint,action);
+        button.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        pad(button,14,14,14,14);
         button.setOnClickListener(v->run.run());
-        parent.addView(button,new LinearLayout.LayoutParams(dp(48),dp(48)));
     }
     LinearLayout messageActionsRow(MailService.Item m){
         LinearLayout actions=row();
-        if(accountFilter.isEmpty()&&accounts.size()>1){
-            TextView address=label(m.account.email,11,muted,false);
-            address.setSingleLine(true);
-            address.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-            weight(actions,address);
-        }else weight(actions,new Space(this));
         messageButton(actions,m.starred?R.drawable.ic_star_filled:R.drawable.ic_star,
             m.starred?(dark?0xffffce61:0xffa36a00):muted,m.starred?"Unstar":"Star",
             ()->changeFlag(m,Flags.Flag.FLAGGED,!m.starred));
@@ -332,21 +377,39 @@ public class MainActivity extends Activity {
             String title=accounts.isEmpty()?"Connect your first account":unreadOnly?"No unread messages loaded":"No messages to display";
             TextView heading=label(title,20,ink,true);heading.setGravity(Gravity.CENTER);fill(empty,heading);gap(empty,8);
             String help=accounts.isEmpty()?"Add an IMAP / SMTP account to start reading mail."
-                :unreadOnly?"Tap Unread only again to include read messages.":"Refresh your mailbox or change the search.";
+                :unreadOnly?"Tap the blue filter icon to include read messages.":"Refresh your mailbox or change the search.";
             TextView hint=label(help,14,muted,false);hint.setGravity(Gravity.CENTER);fill(empty,hint);gap(empty,18);
             if(accounts.isEmpty())empty.addView(primary("Add account",this::addAccount));fill(list,empty);return;
         }
         String swipeHint=category.equals("Trash")?"Swipe right to archive":category.equals("Archive")?"Swipe left to delete":"Swipe left to delete  ·  Swipe right to archive";
-        TextView guide=label(swipeHint,12,muted,false);pad(guide,18,9,18,9);fill(list,guide);
+        Configuration config=getResources().getConfiguration();
+        boolean stacked=config.screenWidthDp<340*Math.max(1f,config.fontScale);
         SimpleDateFormat sdf=new SimpleDateFormat("d MMM",Locale.UK);
         for(MailService.Item m:items){
-            LinearLayout card=column();pad(card,16,12,8,0);card.setBackgroundColor(m.read?paper:soft);
-            LinearLayout summary=row();
-            String initial=m.sender.isEmpty()?"?":m.sender.substring(0,1).toUpperCase(Locale.ROOT);
-            TextView avatar=label(initial,20,navy,true);avatar.setGravity(Gravity.CENTER);avatar.setBackground(bg(0xffa8bfdd,24));summary.addView(avatar,new LinearLayout.LayoutParams(dp(46),dp(46)));
-            LinearLayout data=column();pad(data,12,0,5,0);LinearLayout first=row();TextView sender=label(m.sender,15,ink,!m.read);sender.setMaxLines(1);sender.setEllipsize(TextUtils.TruncateAt.END);weight(first,sender);first.addView(label(m.date>0?sdf.format(new Date(m.date)):"",11,muted,false));fill(data,first);
-            gap(data,4);TextView subject=label(m.subject,15,ink,!m.read);subject.setMaxLines(2);subject.setEllipsize(TextUtils.TruncateAt.END);fill(data,subject);
-            weight(summary,data);fill(card,summary);fill(card,messageActionsRow(m));
+            LinearLayout card=stacked?column():row();
+            pad(card,14,7,4,stacked?0:7);card.setBackgroundColor(m.read?paper:soft);
+            LinearLayout data=column();
+            TextView sender=label(m.sender,15,ink,!m.read);
+            sender.setSingleLine(true);sender.setEllipsize(TextUtils.TruncateAt.END);
+            sender.setIncludeFontPadding(false);fill(data,sender);
+            TextView subject=label(m.subject,14,ink,!m.read);
+            subject.setMaxLines(2);subject.setEllipsize(TextUtils.TruncateAt.END);
+            subject.setIncludeFontPadding(false);gap(data,2);fill(data,subject);
+            LinearLayout meta=row();
+            if(m.date>0)meta.addView(label(sdf.format(new Date(m.date)),11,muted,false));
+            if(accountFilter.isEmpty()&&accounts.size()>1){
+                TextView address=label((m.date>0?"  ·  ":"")+m.account.email,11,muted,false);
+                address.setSingleLine(true);address.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                weight(meta,address);
+            }
+            LinearLayout actions=messageActionsRow(m);
+            if(stacked){
+                fill(card,data);
+                LinearLayout bottom=row();weight(bottom,meta);bottom.addView(actions);fill(card,bottom);
+            }else{
+                gap(data,2);fill(data,meta);weight(card,data);card.addView(actions);
+            }
+            card.setTooltipText(swipeHint);
             card.setOnClickListener(v->openMessage(m));card.setFocusable(true);
             SwipeRow swipe=new SwipeRow(this,card,!category.equals("Trash"),!category.equals("Archive"),
                 ()->swipeMove(m,"Trash"),()->swipeMove(m,"Archive"));
@@ -394,11 +457,13 @@ public class MainActivity extends Activity {
         task("Loading message…",()->MailService.body(m),body->{m.read=true;reader(m,body);},null);
     }
     void reader(MailService.Item m,String body){
-        base("reader","Message",true);header.addView(action("⋮",Color.WHITE,()->messageActions(m,body)));
+        base("reader","Message",true);
+        toolbarAction(R.drawable.ic_reply,"Reply",()->compose(m.account.id,m.address,m.subject.toLowerCase(Locale.ROOT).startsWith("re:")?m.subject:"Re: "+m.subject,"\n\n— Original message —\n"+body));
+        toolbarAction(R.drawable.ic_more,"Message actions",()->messageActions(m,body));
         LinearLayout panel=column();pad(panel,20,22,20,24);
         fill(panel,label(m.subject,26,ink,true));gap(panel,18);fill(panel,label(m.sender,17,ink,true));fill(panel,label(m.address,13,muted,false));gap(panel,8);fill(panel,label(m.account.email,12,muted,false));gap(panel,16);separator(panel);gap(panel,16);
         TextView text=label(body,16,ink,false);text.setTextIsSelectable(true);text.setLineSpacing(dp(4),1);fill(panel,text);
-        content.addView(scroll(panel),new LinearLayout.LayoutParams(-1,0,1));footer("Reply",()->compose(m.account.id,m.address,m.subject.toLowerCase(Locale.ROOT).startsWith("re:")?m.subject:"Re: "+m.subject,"\n\n— Original message —\n"+body));
+        content.addView(scroll(panel),new LinearLayout.LayoutParams(-1,0,1));
     }
     void messageActions(MailService.Item m,String body){
         String[] opts={m.starred?"Unstar":"Star","Mark unread","Archive",category.equals("Trash")?"Restore to Inbox":"Move to Trash","Forward"};
@@ -418,7 +483,7 @@ public class MainActivity extends Activity {
         for(Account a:accounts){LinearLayout item=row();pad(item,10,9,5,9);item.setBackground(bg(soft,10));LinearLayout descr=column();fill(descr,label(a.email,15,ink,true));fill(descr,label(a.imap,12,muted,false));weight(item,descr);item.addView(action("Remove",accent,()->remove(a)));fill(panel,item);gap(panel,8);}
         if(accounts.isEmpty())fill(panel,label("No accounts connected.",15,muted,false));gap(panel,15);fill(panel,primary("Add IMAP / SMTP account",this::addAccount));gap(panel,20);
         fill(panel,label("Appearance",18,ink,true));Switch sw=new Switch(this);sw.setText("Dark mode");sw.setTextColor(ink);sw.setChecked(dark);sw.setOnCheckedChangeListener((v,c)->{dark=c;getPreferences(0).edit().putBoolean("dark",c).apply();settings();});fill(panel,sw);gap(panel,20);
-        fill(panel,label("MyMail Android 0.1.6",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
+        fill(panel,label("MyMail Android 0.1.7",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
     }
     void saveAccounts()throws Exception{JSONArray arr=new JSONArray();for(Account a:accounts)arr.put(a.json());vault.put("accounts",arr.toString());}
     void remove(Account a){if(storageFailed)return;new AlertDialog.Builder(this).setTitle("Remove "+a.email+"?").setMessage("This removes the account and saved credentials from this phone, not your server mailbox.").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,i)->{
@@ -460,7 +525,9 @@ public class MainActivity extends Activity {
         composeAccount=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,accounts.stream().map(a->a.email).toArray(String[]::new)){@Override public View getView(int p,View v,ViewGroup parent){TextView t=(TextView)super.getView(p,v,parent);t.setTextColor(ink);pad(t,12,10,12,10);return t;}@Override public View getDropDownView(int p,View v,ViewGroup parent){TextView t=(TextView)super.getDropDownView(p,v,parent);t.setTextColor(ink);t.setBackgroundColor(paper);pad(t,12,12,12,12);return t;}};adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);composeAccount.setAdapter(adapter);for(int i=0;i<accounts.size();i++)if(accounts.get(i).id.equals(id))composeAccount.setSelection(i);fill(form,composeAccount);gap(form,14);
         composeTo=field(form,"To",to,android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);composeSubject=field(form,"Subject",subject,android.text.InputType.TYPE_CLASS_TEXT);
         composeBody=field(form,"Message",body,android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);composeBody.setGravity(Gravity.TOP);composeBody.setMinLines(10);
-        content.addView(scroll(form),new LinearLayout.LayoutParams(-1,0,1));header.addView(action("Save draft",Color.WHITE,()->{if(saveDraft())inbox();}));footer("Send message",this::confirmSend);
+        content.addView(scroll(form),new LinearLayout.LayoutParams(-1,0,1));
+        toolbarAction(R.drawable.ic_save,"Save draft",()->{if(saveDraft())inbox();});
+        toolbarAction(R.drawable.ic_send,"Send message",this::confirmSend);
     }
     boolean saveDraft(){
         try{if(storageFailed)throw new IllegalStateException();Account a=accounts.get(composeAccount.getSelectedItemPosition());String to=composeTo.getText().toString(),s=composeSubject.getText().toString(),b=composeBody.getText().toString();vault.put("draft",new JSONObject().put("account",a.id).put("to",to).put("subject",s).put("body",b).toString());draftAccount=a.id;draftTo=to;draftSubject=s;draftBody=b;toast("Draft saved on this phone");return true;}catch(Exception e){alert("Draft not saved","Encrypted storage is unavailable.");return false;}

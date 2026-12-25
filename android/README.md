@@ -1,4 +1,4 @@
-# MyMail for Android — development preview 0.1.6
+# MyMail for Android — development preview 0.1.7
 
 A separate, standalone native Android adaptation of Mark's MyMail Windows desktop project (https://github.com/mbriscoe/MyMail), reviewed at commit 73e8e7db5971cdcfc49a431eed6c72c2ac9f7f3e. This version uses the original icon and navy/blue palette. No desktop project files have been changed. The application communicates directly with mail providers rather than exposing the original desktop's local single-user server.
 
@@ -6,13 +6,17 @@ A separate, standalone native Android adaptation of Mark's MyMail Windows deskto
 
 With two or more connected accounts, scroll the row above search and tap an address or All accounts. The current folder and search are retained when switching. Refresh checks all connected accounts. A new message defaults to the selected account, or the first account in the unified view. Replies, forwards and saved drafts retain their original sender where available. The app remembers your choice across restarts and initially opens the first mailbox on upgrade. Adding an account selects it. The one local draft remains shared.
 
-Each address shows its unread count for the current folder. **All accounts** shows the combined count. Refresh gets the folder totals from IMAP, including older mail beyond the 60 messages loaded per account. Reading, marking unread or moving a message updates the badges locally. Search results and Starred count only matching loaded messages. The line below search always describes the loaded list.
+Each address shows its unread count for the current folder. **All accounts** shows the combined count. Refresh gets the folder totals from IMAP, including older mail beyond the 60 messages loaded per account. Reading, marking unread or moving a message updates the badges locally. Search results and Starred count only matching loaded messages. The status beside the search icon describes the loaded list.
 
 A dash means the count is unavailable. A plus after a count means the app could confirm only that many unread messages, for example when one account failed to sync or a server did not supply the full folder count.
 
 ## Message list controls
 
-Tap **Unread only** beside the message count to hide read mail. Tap it again to show all loaded messages that match your account, folder and search. The filter stays on while you read mail, switch accounts or folders, and refresh. Opening a message or marking it read removes it from the filtered list. A fresh launch starts with the filter off.
+The folder name and actions share one toolbar. Use the people icon to choose an account, the circular arrow to refresh, and the pencil to compose. Tap the magnifying glass to search loaded messages. The X clears and closes search. Long-press an icon for its label.
+
+On wider screens the actions sit beside each message. Narrow screens and larger text can move them below the subject. Long-press the message text for a reminder of the available swipe gestures. Reply is in the message toolbar. Save draft and Send are in the compose toolbar. Sending still requires confirmation.
+
+Tap the funnel beside the magnifying glass to show **Unread only**. It turns blue and shows a tick while active. Tap it again to show all loaded messages that match your account, folder and search. The filter stays on while you read mail, switch accounts or folders, and refresh. Opening a message or marking it read removes it from the filtered list. A fresh launch starts with the filter off.
 
 Tap the star to star or unstar, the flag to mark or unmark Important, or the envelope to switch between read and unread. A filled flag indicates an important message. The blue closed envelope indicates unread mail. Long-press an icon for its action.
 
