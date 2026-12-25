@@ -1,4 +1,4 @@
-# MyMail for Android — development preview 0.1.7
+# MyMail for Android — development preview 0.1.8
 
 A separate, standalone native Android adaptation of Mark's MyMail Windows desktop project (https://github.com/mbriscoe/MyMail), reviewed at commit 73e8e7db5971cdcfc49a431eed6c72c2ac9f7f3e. This version uses the original icon and navy/blue palette. No desktop project files have been changed. The application communicates directly with mail providers rather than exposing the original desktop's local single-user server.
 
@@ -29,20 +29,28 @@ Important messages appear first in each loaded list, including search results an
 - IMAPS on port 993; SMTP implicit TLS on 465 or mandatory STARTTLS on 587; certificate hostname verification enabled. No cleartext mail-server option.
 - Each refresh loads up to 60 recent messages for the selected folder, per account.
 - Inbox, Sent, Archive, Trash, and starred messages among the 60 most recent inbox messages per account; special-use folder discovery. Servers without a supported IMAP MOVE operation may reject move requests gracefully.
-- Read/unread and star/unstar, archive, trash and restore, compose, reply and forward (text).
+- Read/unread and star/unstar, archive, trash and restore, compose, reply and forward with HTML and plain-text alternatives.
 - Swipe left to move a message to Trash; swipe right to archive. Swipes require a deliberate horizontal drag and use the provider's existing folder and MOVE support; no permanent deletion. Delete is disabled in Trash and archive is disabled in Archive.
 - Account setup has a Show password checkbox, masked by default and when the application pauses.
 - One manually saved local draft; saving another replaces it.
 - Light/dark appearance, original launcher icon.
 - Accounts and local draft encrypted with AES-GCM using an Android Keystore key; Android backup disabled.
-- Plain-text display (including text conversion of HTML email). No remote images, web views or active HTML.
+- HTML reader with text fallback, inline pictures and remote images. Pinch to zoom. Long-press a loaded image to save it using the Android file picker.
+
+## HTML mail and images
+
+MyMail prefers the HTML part of a message and escapes plain text for display. The editor accepts text. Outgoing messages contain both escaped HTML and plain text. Replies and forwards quote text only.
+
+Remote images are requested when you open mail. An image request can tell the sender you opened the message. Switch off **Accounts → Message images → Download remote images** to choose per message. The setting does not hide embedded images. No pictures are added to the gallery automatically.
+
+The reader removes scripts, forms, external styles and unsupported formatting. It uses a restricted WebView and asks before opening web links externally. Remote pictures require public HTTPS hosts on port 443. The reader tries HTTPS for HTTP image URLs. It supports up to 64 raster pictures, 6 MiB per picture, 12 MiB of embedded images and 16 MiB of remote images per message. Large images, unsupported formats, external fonts and some complex layouts may be omitted. The text and HTML parts share a 2 MiB input limit.
 
 ## Build
 
 Android Studio: open this project folder, install Android SDK Platform 35 when requested, choose JDK 17, sync Gradle, and run on your phone. For a command-line build with JDK 17, SDK 35 and Gradle 8.9 installed:
 
 ```sh
-gradle :app:assembleDebug :app:lintDebug
+gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
 ```
 
 The APK should be generated at `app/build/outputs/apk/debug/app-debug.apk`. The debug build is intended only for testing. For release distribution configure your own signing key, never commit it, and validate Play requirements and dependency/security updates.
@@ -63,7 +71,7 @@ Sent-folder copy is attempted after SMTP accepts the message. A failed copy is r
 
 This is a development preview. The 0.1.0 APK previously compiled and passed Android lint on GitHub Actions. The 0.1.1 workflow builds and checks the new changes. Device UI behaviour and live IMAP/SMTP still require testing. No real mail account was connected or changed. The permanently signed 0.1.2 build requires one final reinstall if upgrading from 0.1.0 or 0.1.1. This clears local account settings and drafts. Subsequent APKs built with the pinned permanent certificate and increasing version codes can update in place.
 
-Remaining desktop parity: Gmail OAuth, Google Calendar, contacts, reminders, tasks, labels, favourites, snoozing, full-mailbox search/pagination, attachments, rich-text compose, HTML formatting and signatures, offline mail storage, background sync and notifications. The current mail list is memory-only. Compose content must be manually saved as a draft before Android terminates the process. The app is not intended as a production-ready email client.
+Remaining desktop parity: Gmail OAuth, Google Calendar, contacts, reminders, tasks, labels, favourites, snoozing, full-mailbox search/pagination, attachments, rich-text editing and signatures, offline mail storage, background sync and notifications. The current mail list is memory-only. Compose content must be manually saved as a draft before Android terminates the process. The app is not intended as a production-ready email client.
 
 Next phase: build and install a debug APK; verify all core flows using a test account; add Gmail OAuth (no embedded client secret), calendar/contacts, attachments and background sync, and then perform a dependency and privacy review before production release.
 
@@ -73,6 +81,8 @@ Next phase: build and install a debug APK; verify all core flows using a test ac
 - `Account.java`: account validation and model
 - `Vault.java`: encrypted storage
 - `MailService.java`: IMAP and SMTP
+- `MailBody.java`: MIME decoding and email formatting
+- `MailReader.java` and `RemotePictures.java`: message rendering and image fetching
 - `tools/ParseJava.java`: syntax-only check using the JDK
 - `.github/workflows/android.yml`: Android CI build template
 

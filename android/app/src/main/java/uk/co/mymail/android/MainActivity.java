@@ -32,12 +32,17 @@ public class MainActivity extends Activity {
     private int navy=0xff17273e,accent=0xff2563b0,paper,ink,muted,line,soft;
     private EditText composeTo,composeSubject,composeBody; private Spinner composeAccount;
     private CheckBox showPassword;
+    private MailReader mailReader;
+    private MailReader.Picture savingPicture;
+    private static final int SAVE_PICTURE=107;
+    private boolean downloadImages=true;
     private String draftAccount="",draftTo="",draftSubject="",draftBody="";
     private final String[] folders={"Inbox","Starred","Sent","Archive","Trash"};
     interface Work<T>{T run()throws Exception;}
     interface Done<T>{void done(T result);}
     @Override public void onCreate(Bundle b){super.onCreate(b);vault=new Vault(this);
         unreadOnly=b!=null&&b.getBoolean("unreadOnly");
+        downloadImages=getPreferences(MODE_PRIVATE).getBoolean("downloadImages",true);
         dark=getPreferences(0).getBoolean("dark",false);
         try{
             JSONArray a=new JSONArray(vault.get("accounts","[]"));for(int i=0;i<a.length();i++)accounts.add(Account.from(a.getJSONObject(i)));
@@ -55,7 +60,7 @@ public class MainActivity extends Activity {
         state.putBoolean("unreadOnly",unreadOnly);
     }
     @Override protected void onPause(){if(showPassword!=null)showPassword.setChecked(false);super.onPause();}
-    @Override public void onDestroy(){executor.shutdownNow();super.onDestroy();}
+    @Override public void onDestroy(){closeReader();executor.shutdownNow();super.onDestroy();}
     int dp(float n){return (int)(getResources().getDisplayMetrics().density*n+.5f);}
     GradientDrawable bg(int c,float radius){GradientDrawable g=new GradientDrawable();g.setColor(c);g.setCornerRadius(dp(radius));return g;}
     GradientDrawable outline(int c,float radius){GradientDrawable g=bg(c,radius);g.setStroke(dp(1),line);return g;}
@@ -71,7 +76,7 @@ public class MainActivity extends Activity {
     TextView primary(String s,Runnable run){TextView t=action(s,Color.WHITE,run);t.setBackground(bg(accent,12));return t;}
     void separator(LinearLayout l){View v=new View(this);v.setBackgroundColor(line);l.addView(v,new LinearLayout.LayoutParams(-1,dp(1)));}
     ScrollView scroll(LinearLayout child){ScrollView s=new ScrollView(this);s.setFillViewport(true);s.addView(child);return s;}
-    void base(String name,String title,boolean back){if(showPassword!=null){showPassword.setChecked(false);showPassword=null;}screen=name;generation++;colors();root=column();root.setBackgroundColor(paper);
+    void base(String name,String title,boolean back){closeReader();if(showPassword!=null){showPassword.setChecked(false);showPassword=null;}screen=name;generation++;colors();root=column();root.setBackgroundColor(paper);
         if(Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());v.setPadding(i.left,i.top,i.right,i.bottom);return insets;});
         getWindow().setStatusBarColor(navy);getWindow().setNavigationBarColor(navy);
         setContentView(root);root.requestApplyInsets();
@@ -454,24 +459,58 @@ public class MainActivity extends Activity {
         task("Updating message…",()->{MailService.flag(m,f,value);return true;},r->{if(f==Flags.Flag.FLAGGED)m.starred=value;else m.read=value;renderList();},null);
     }
     void openMessage(MailService.Item m){
-        task("Loading message…",()->MailService.body(m),body->{m.read=true;reader(m,body);},null);
+        task("Loading message…",()->MailService.body(m),body->{m.read=true;reader(m,body,downloadImages);},null);
     }
-    void reader(MailService.Item m,String body){
+    void closeReader(){
+        if(mailReader!=null){mailReader.close();mailReader=null;}
+    }
+    void reader(MailService.Item m,MailBody body,boolean remote){
         base("reader","Message",true);
-        toolbarAction(R.drawable.ic_reply,"Reply",()->compose(m.account.id,m.address,m.subject.toLowerCase(Locale.ROOT).startsWith("re:")?m.subject:"Re: "+m.subject,"\n\n— Original message —\n"+body));
+        toolbarAction(R.drawable.ic_reply,"Reply",()->compose(m.account.id,m.address,m.subject.toLowerCase(Locale.ROOT).startsWith("re:")?m.subject:"Re: "+m.subject,"\n\n— Original message —\n"+body.quote));
         toolbarAction(R.drawable.ic_more,"Message actions",()->messageActions(m,body));
-        LinearLayout panel=column();pad(panel,20,22,20,24);
-        fill(panel,label(m.subject,26,ink,true));gap(panel,18);fill(panel,label(m.sender,17,ink,true));fill(panel,label(m.address,13,muted,false));gap(panel,8);fill(panel,label(m.account.email,12,muted,false));gap(panel,16);separator(panel);gap(panel,16);
-        TextView text=label(body,16,ink,false);text.setTextIsSelectable(true);text.setLineSpacing(dp(4),1);fill(panel,text);
-        content.addView(scroll(panel),new LinearLayout.LayoutParams(-1,0,1));
+        if(!remote&&body.hasRemote){
+            fill(content,action("Load images for this message",dark?0xff95c6ff:accent,()->reader(m,body,true)));
+        }
+        try{
+            mailReader=new MailReader(this,m,body,remote,dark);
+            content.addView(mailReader.view,new LinearLayout.LayoutParams(-1,0,1));
+        }catch(RuntimeException unavailable){
+            closeReader();
+            LinearLayout panel=column();pad(panel,16,16,16,16);
+            fill(panel,label(m.subject,20,ink,true));fill(panel,label(m.address,14,muted,false));gap(panel,12);
+            TextView text=label(body.quote,16,ink,false);text.setTextIsSelectable(true);fill(panel,text);
+            content.addView(scroll(panel),new LinearLayout.LayoutParams(-1,0,1));
+            toast("HTML viewer unavailable. Showing text.");
+        }
     }
-    void messageActions(MailService.Item m,String body){
+    void savePicture(MailReader.Picture picture){
+        Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(picture.type).putExtra(Intent.EXTRA_TITLE,"MyMail-image."+picture.type.substring(6));
+        savingPicture=picture;
+        try{startActivityForResult(save,SAVE_PICTURE);}
+        catch(ActivityNotFoundException ex){savingPicture=null;toast("No file picker is available.");}
+    }
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode!=SAVE_PICTURE)return;
+        MailReader.Picture picture=savingPicture;savingPicture=null;
+        if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;
+        if(picture==null){toast("Please select the image again.");return;}
+        task("Saving image…",()->{
+            try(java.io.OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){
+                if(out==null)throw new java.io.IOException("Cannot save image");
+                out.write(picture.data);
+            }
+            return true;
+        },ok->toast("Image saved"),null);
+    }
+    void messageActions(MailService.Item m,MailBody body){
         String[] opts={m.starred?"Unstar":"Star","Mark unread","Archive",category.equals("Trash")?"Restore to Inbox":"Move to Trash","Forward"};
         new AlertDialog.Builder(this).setTitle("Message actions").setItems(opts,(d,i)->{
-            if(i==0)task("Updating message…",()->{MailService.flag(m,Flags.Flag.FLAGGED,!m.starred);return true;},r->{m.starred=!m.starred;reader(m,body);},null);
+            if(i==0)task("Updating message…",()->{MailService.flag(m,Flags.Flag.FLAGGED,!m.starred);return true;},r->{m.starred=!m.starred;toast(m.starred?"Starred":"Unstarred");},null);
             if(i==1)task("Updating message…",()->{MailService.flag(m,Flags.Flag.SEEN,false);return true;},r->{m.read=false;inbox();},null);
             if(i==2||i==3){String target=i==2?"Archive":category.equals("Trash")?"Inbox":"Trash";new AlertDialog.Builder(this).setTitle("Move message to "+target+"?").setNegativeButton("Cancel",null).setPositiveButton("Move",(a,b)->task("Moving message…",()->{MailService.move(m,target);return true;},r->{messages.remove(m);inbox();},null)).show();}
-            if(i==4)compose(m.account.id,"","Fwd: "+m.subject,"\n\n— Forwarded message —\n"+body);
+            if(i==4)compose(m.account.id,"","Fwd: "+m.subject,"\n\n— Forwarded message —\n"+body.quote);
         }).show();
     }
     EditText field(LinearLayout parent,String title,String value,int input){
@@ -483,7 +522,18 @@ public class MainActivity extends Activity {
         for(Account a:accounts){LinearLayout item=row();pad(item,10,9,5,9);item.setBackground(bg(soft,10));LinearLayout descr=column();fill(descr,label(a.email,15,ink,true));fill(descr,label(a.imap,12,muted,false));weight(item,descr);item.addView(action("Remove",accent,()->remove(a)));fill(panel,item);gap(panel,8);}
         if(accounts.isEmpty())fill(panel,label("No accounts connected.",15,muted,false));gap(panel,15);fill(panel,primary("Add IMAP / SMTP account",this::addAccount));gap(panel,20);
         fill(panel,label("Appearance",18,ink,true));Switch sw=new Switch(this);sw.setText("Dark mode");sw.setTextColor(ink);sw.setChecked(dark);sw.setOnCheckedChangeListener((v,c)->{dark=c;getPreferences(0).edit().putBoolean("dark",c).apply();settings();});fill(panel,sw);gap(panel,20);
-        fill(panel,label("MyMail Android 0.1.7",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
+        fill(panel,label("Message images",18,ink,true));
+        Switch images=new Switch(this);
+        images.setText("Download remote images");images.setChecked(downloadImages);images.setTextColor(ink);
+        images.setMinHeight(dp(48));
+        images.setOnCheckedChangeListener((button,checked)->{
+            downloadImages=checked;
+            getPreferences(MODE_PRIVATE).edit().putBoolean("downloadImages",checked).apply();
+        });
+        fill(panel,images);
+        fill(panel,label("Images load when you open mail. Remote images can tell senders you opened a message. Turn this off to load them individually.",13,muted,false));
+        gap(panel,20);
+        fill(panel,label("MyMail Android 0.1.8",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
     }
     void saveAccounts()throws Exception{JSONArray arr=new JSONArray();for(Account a:accounts)arr.put(a.json());vault.put("accounts",arr.toString());}
     void remove(Account a){if(storageFailed)return;new AlertDialog.Builder(this).setTitle("Remove "+a.email+"?").setMessage("This removes the account and saved credentials from this phone, not your server mailbox.").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,i)->{

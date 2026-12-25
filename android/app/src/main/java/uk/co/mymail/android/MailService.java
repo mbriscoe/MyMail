@@ -3,7 +3,7 @@ import java.util.*;
 import javax.mail.*;
 import javax.mail.internet.*;
 import com.sun.mail.imap.IMAPFolder;
-import android.text.Html;
+
 
 final class MailService {
     static final class Item {
@@ -104,21 +104,13 @@ final class MailService {
             return op.apply(f,m);
         }finally{if(f!=null&&f.isOpen())f.close(false);s.close();}
     }
-    static String body(Item x)throws Exception{return with(x,(f,m)->{String b=text(m,0);m.setFlag(Flags.Flag.SEEN,true);return b.isEmpty()?"No readable text in this message.":b;});}
-    static String text(Part part,int depth)throws Exception{
-        if(depth>12||Part.ATTACHMENT.equalsIgnoreCase(part.getDisposition())||part.getFileName()!=null)return "";
-        if(part.isMimeType("text/plain"))return limit(String.valueOf(part.getContent()));
-        if(part.isMimeType("text/html"))return limit(Html.fromHtml(String.valueOf(part.getContent()),Html.FROM_HTML_MODE_LEGACY).toString());
-        if(part.isMimeType("multipart/*")){
-            Multipart mp=(Multipart)part.getContent();StringBuilder b=new StringBuilder();
-            if(part.isMimeType("multipart/alternative")){
-                for(int i=0;i<mp.getCount();i++)if(mp.getBodyPart(i).isMimeType("text/plain"))return text(mp.getBodyPart(i),depth+1);
-                for(int i=0;i<mp.getCount();i++){String t=text(mp.getBodyPart(i),depth+1);if(!t.isEmpty())return t;}
-            }else for(int i=0;i<mp.getCount()&&b.length()<250000;i++){String t=text(mp.getBodyPart(i),depth+1);if(!t.isEmpty())b.append(t).append("\n");}
-            return limit(b.toString());
-        }return "";
+    static MailBody body(Item x)throws Exception{
+        return with(x,(f,m)->{
+            MailBody body=MailBody.read(m);
+            m.setFlag(Flags.Flag.SEEN,true);
+            return body;
+        });
     }
-    static String limit(String s){return s.length()>250000?s.substring(0,250000)+"\n[Message truncated]":s;}
     static void flag(Item x,Flags.Flag flag,boolean value)throws Exception{with(x,(f,m)->{m.setFlag(flag,value);return null;});}
     static void move(Item x,String category)throws Exception{with(x,(f,m)->{
         Folder dest=f.getStore().getFolder(folder(f.getStore(),category));
@@ -127,7 +119,7 @@ final class MailService {
         f.moveMessages(new Message[]{m},dest);return null;
     });}
     static boolean send(Account a,String to,String subject,String text)throws Exception{
-        Session s=session(a); MimeMessage m=new MimeMessage(s);m.setFrom(new InternetAddress(a.email));m.setRecipients(Message.RecipientType.TO,InternetAddress.parse(to,true));m.setSubject(subject,"UTF-8");m.setText(text,"UTF-8");m.setSentDate(new Date());m.saveChanges();
+        Session s=session(a); MimeMessage m=new MimeMessage(s);m.setFrom(new InternetAddress(a.email));m.setRecipients(Message.RecipientType.TO,InternetAddress.parse(to,true));m.setSubject(subject,"UTF-8");m.setContent(MailBody.outgoing(text));m.setSentDate(new Date());m.saveChanges();
         Transport t=s.getTransport("smtp");try{t.connect(a.smtp,a.smtpPort,a.email,a.password);t.sendMessage(m,m.getAllRecipients());}finally{try{t.close();}catch(Exception ignored){}}
         // Delivery was accepted; a Sent copy failure must not prompt a duplicate send.
         try{Store store=connect(a);try{Folder f=store.getFolder(folder(store,"Sent"));f.appendMessages(new Message[]{m});}finally{store.close();}return true;}catch(Exception e){return false;}
