@@ -1,8 +1,12 @@
-# MyMail for Android — development preview 0.1.2
+# MyMail for Android — development preview 0.1.3
 
 A separate, standalone native Android adaptation of Mark's MyMail Windows desktop project (https://github.com/mbriscoe/MyMail), reviewed at commit 73e8e7db5971cdcfc49a431eed6c72c2ac9f7f3e. This version uses the original icon and navy/blue palette. No desktop project files have been changed. The application communicates directly with mail providers rather than exposing the original desktop's local single-user server.
 
-## Included in the initial source implementation
+## Choosing a mailbox
+
+With two or more connected accounts, scroll the row above search and tap an address or All accounts. The current folder and search are retained when switching. Message counts refer to loaded, filtered mail only. Refresh still checks all connected accounts. A new message defaults to the selected account, or the first account in the unified view. Replies, forwards and saved drafts retain their original sender where available. The app remembers your choice across restarts and initially opens the first mailbox on upgrade. Adding an account selects it. The one local draft remains shared.
+
+## Features
 
 - Touch-first inbox, account selector, unified list, search of loaded senders and subjects, refresh and message reader.
 - Multiple IMAP/SMTP accounts; explicit verification of both connections.
