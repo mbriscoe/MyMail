@@ -25,6 +25,15 @@ public class MainActivity extends Activity {
     private final Map<String,String> errors=new LinkedHashMap<>();
     private final Map<String,Integer> olderUnread=new HashMap<>();
     private final Map<String,TextView> unreadBadges=new LinkedHashMap<>();
+    private final Map<String,MailboxWorker> workers=new HashMap<>();
+    private final Map<MailService.Item,View> rows=new IdentityHashMap<>();
+    private int mailEpoch;
+    private final android.util.LruCache<MailService.Item,MailBody> bodies=
+        new android.util.LruCache<MailService.Item,MailBody>(8*MailBody.MB){
+            @Override protected int sizeOf(MailService.Item key,MailBody body){
+                return (int)Math.min(Integer.MAX_VALUE,body.cacheBytes()+4096);
+            }
+        };
     private AppUpdates updates;
     private Vault vault; private LinearLayout root,content,list,header; private TextView status;
     private String screen="inbox",category="Inbox",accountFilter="",query="";
@@ -63,7 +72,14 @@ public class MainActivity extends Activity {
     boolean canPresentUpdate(){return !loading&&screen.equals("inbox")&&!isFinishing();}
     @Override protected void onResume(){super.onResume();updates.resume();}
     @Override protected void onPause(){updates.pause();if(showPassword!=null)showPassword.setChecked(false);super.onPause();}
-    @Override public void onDestroy(){updates.destroy();closeReader();executor.shutdownNow();super.onDestroy();}
+    @Override protected void onStop(){
+        for(MailboxWorker worker:workers.values())worker.release();
+        super.onStop();
+    }
+    @Override public void onDestroy(){
+        for(MailboxWorker worker:workers.values())worker.close();
+        workers.clear();bodies.evictAll();updates.destroy();closeReader();executor.shutdownNow();super.onDestroy();
+    }
     int dp(float n){return (int)(getResources().getDisplayMetrics().density*n+.5f);}
     GradientDrawable bg(int c,float radius){GradientDrawable g=new GradientDrawable();g.setColor(c);g.setCornerRadius(dp(radius));return g;}
     GradientDrawable outline(int c,float radius){GradientDrawable g=bg(c,radius);g.setStroke(dp(1),line);return g;}
@@ -79,7 +95,7 @@ public class MainActivity extends Activity {
     TextView primary(String s,Runnable run){TextView t=action(s,Color.WHITE,run);t.setBackground(bg(accent,12));return t;}
     void separator(LinearLayout l){View v=new View(this);v.setBackgroundColor(line);l.addView(v,new LinearLayout.LayoutParams(-1,dp(1)));}
     ScrollView scroll(LinearLayout child){ScrollView s=new ScrollView(this);s.setFillViewport(true);s.addView(child);return s;}
-    void base(String name,String title,boolean back){closeReader();if(showPassword!=null){showPassword.setChecked(false);showPassword=null;}screen=name;generation++;colors();root=column();root.setBackgroundColor(paper);
+    void base(String name,String title,boolean back){rows.clear();closeReader();if(showPassword!=null){showPassword.setChecked(false);showPassword=null;}screen=name;generation++;colors();root=column();root.setBackgroundColor(paper);
         if(Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());v.setPadding(i.left,i.top,i.right,i.bottom);return insets;});
         getWindow().setStatusBarColor(navy);getWindow().setNavigationBarColor(navy);
         setContentView(root);root.requestApplyInsets();
@@ -290,7 +306,7 @@ public class MainActivity extends Activity {
         edit.apply();
         for(MailService.Item m:messages){
             if(m.account.id.equals(item.account.id)&&m.importanceKey.equals(item.importanceKey))
-                m.important=important;
+                {m.important=important;rows.remove(m);}
         }
         renderList();
         Toast.makeText(this,important?"Marked important":"Removed importance",Toast.LENGTH_SHORT).show();
@@ -378,9 +394,14 @@ public class MainActivity extends Activity {
             issues.add(errors.get(a.id));
         long unread=items.stream().filter(m->!m.read).count();
         String count=unreadOnly?unread+" unread loaded":items.size()+" loaded · "+unread+" unread";
-        status.setText(count+(issues.isEmpty()?"":" · Sync issue"));
+        boolean syncing=workers.values().stream().anyMatch(w->w.refreshing);
+        status.setText(count+(syncing?" · Syncing…":"")+(issues.isEmpty()?"":" · Sync issue"));
         if(!issues.isEmpty()){TextView t=action("View sync issues",accent,()->alert("Sync issues",String.join("\n",issues)));fill(list,t);}
         if(accounts.isEmpty()||items.isEmpty()){
+            if(syncing&&messages.isEmpty()){
+                ProgressBar progress=new ProgressBar(this);
+                list.addView(progress,new LinearLayout.LayoutParams(-1,dp(48)));return;
+            }
             LinearLayout empty=column();empty.setGravity(Gravity.CENTER);pad(empty,24,55,24,24);
             TextView icon=label("✉",46,muted,false);empty.addView(icon);gap(empty,12);
             String title=accounts.isEmpty()?"Connect your first account":unreadOnly?"No unread messages loaded":"No messages to display";
@@ -395,6 +416,8 @@ public class MainActivity extends Activity {
         boolean stacked=config.screenWidthDp<340*Math.max(1f,config.fontScale);
         SimpleDateFormat sdf=new SimpleDateFormat("d MMM",Locale.UK);
         for(MailService.Item m:items){
+            View existing=rows.get(m);
+            if(existing!=null){fill(list,existing);continue;}
             LinearLayout card=stacked?column():row();
             pad(card,14,7,4,stacked?0:7);card.setBackgroundColor(m.read?paper:soft);
             LinearLayout data=column();
@@ -422,48 +445,104 @@ public class MainActivity extends Activity {
             card.setOnClickListener(v->openMessage(m));card.setFocusable(true);
             SwipeRow swipe=new SwipeRow(this,card,!category.equals("Trash"),!category.equals("Archive"),
                 ()->swipeMove(m,"Trash"),()->swipeMove(m,"Archive"));
-            fill(list,swipe);separator(list);
+            LinearLayout entry=column();fill(entry,swipe);separator(entry);
+            rows.put(m,entry);fill(list,entry);
         }
     }
+    private MailboxWorker worker(Account a){
+        return workers.computeIfAbsent(a.id,id->new MailboxWorker(a));
+    }
+    private boolean active(MailboxWorker worker,Account a){
+        return !isDestroyed()&&!isFinishing()&&workers.get(a.id)==worker;
+    }
     void swipeMove(MailService.Item m,String target){
-        if(loading)return;
-        task(target.equals("Trash")?"Moving to Trash…":"Archiving…",()->{MailService.move(m,target);return true;},
-            result->{messages.remove(m);renderList();toast(target.equals("Trash")?"Moved to Trash":"Archived");},null);
+        if(!messages.remove(m))return;
+        MailboxWorker worker=worker(m.account);
+        int epoch=mailEpoch;
+        worker.revision++;
+        rows.remove(m);bodies.remove(m);
+        if(screen.equals("reader"))inbox();else renderList();
+        worker.submit(()->worker.move(m,target),(ok,error)->{
+            if(!active(worker,m.account)||error==null)return;
+            if(epoch==mailEpoch){messages.add(m);renderList();}
+            toast("Could not confirm move to "+target+". Refresh to check the mailbox.");
+        });
     }
     void clearMail(){
-        messages.clear();errors.clear();olderUnread.clear();
-    }
-    static final class RefreshResult {
-        final List<MailService.Item> messages=new ArrayList<>();
-        final Map<String,String> errors=new LinkedHashMap<>();
-        final Map<String,Integer> olderUnread=new HashMap<>();
+        mailEpoch++;
+        messages.clear();errors.clear();olderUnread.clear();rows.clear();bodies.evictAll();
     }
     void refresh(){
-        if(accounts.isEmpty()){renderList();return;}final ArrayList<Account> snapshot=new ArrayList<>(accounts);final String folder=category;
-        task("Refreshing "+folder+"…",()->{
-            RefreshResult result=new RefreshResult();
-            for(Account a:snapshot)try{
-                MailService.FolderPage page=MailService.list(a,folder);
-                SharedPreferences importance=importanceFor(a);
-                for(MailService.Item m:page.items)m.important=importance.getBoolean(m.importanceKey,false);
-                result.messages.addAll(page.items);
-                result.olderUnread.put(a.id,page.olderUnread);
-            }catch(Exception e){result.errors.put(a.id,a.email+" — "+safeError(e));}
-            return result;
-        },result->{
-            if(!category.equals(folder))return;
-            clearMail();
-            messages.addAll(result.messages);
-            errors.putAll(result.errors);
-            olderUnread.putAll(result.olderUnread);
-            renderList();
-        },null);
+        if(accounts.isEmpty()){renderList();return;}
+        final String folder=category;
+        for(Account a:new ArrayList<>(accounts)){
+            MailboxWorker w=worker(a);
+            if(w.refreshing&&w.refreshId==mailEpoch)continue;
+            int epoch=mailEpoch,revision=w.revision;
+            w.refreshing=true;w.refreshId=epoch;
+            w.submit(()->w.list(folder),(page,error)->{
+                if(!active(w,a)||epoch!=mailEpoch)return;
+                w.refreshing=false;
+                // A later user action owns the visible row, never overwrite it with an older snapshot.
+                if(w.revision==revision){
+                    if(error!=null)errors.put(a.id,a.email+" — "+safeError(error));
+                    else{
+                        errors.remove(a.id);
+                        messages.removeIf(m->{
+                            if(!m.account.id.equals(a.id))return false;
+                            rows.remove(m);bodies.remove(m);return true;
+                        });
+                        SharedPreferences important=importanceFor(a);
+                        for(MailService.Item m:page.items)m.important=important.getBoolean(m.importanceKey,false);
+                        messages.addAll(page.items);
+                        olderUnread.put(a.id,page.olderUnread);
+                    }
+                }
+                renderList();
+            });
+        }
+        renderList();
     }
-    void changeFlag(MailService.Item m,Flags.Flag f,boolean value){
-        task("Updating message…",()->{MailService.flag(m,f,value);return true;},r->{if(f==Flags.Flag.FLAGGED)m.starred=value;else m.read=value;renderList();},null);
+    void changeFlag(MailService.Item m,Flags.Flag flag,boolean value){
+        if(!messages.contains(m))return;
+        MailboxWorker w=worker(m.account);
+        w.revision++;
+        boolean star=flag==Flags.Flag.FLAGGED;
+        PendingFlag pending=star?m.starChanges:m.seenChanges;
+        pending.begin(star?m.starred:m.read,value);
+        if(star)m.starred=value;else m.read=value;
+        rows.remove(m);renderList();
+        w.submit(()->w.flag(m,flag,value),(ok,error)->{
+            if(!active(w,m.account))return;
+            boolean resolved=pending.finish(value,error==null);
+            if(resolved!=(star?m.starred:m.read)){
+                if(star)m.starred=resolved;else m.read=resolved;
+                rows.remove(m);renderList();
+                toast("Could not sync the "+(star?"star":"read status")+". Previous setting restored.");
+            }
+        });
     }
     void openMessage(MailService.Item m){
-        task("Loading message…",()->MailService.body(m),body->{m.read=true;reader(m,body,downloadImages);},null);
+        if(!messages.contains(m))return;
+        MailboxWorker w=worker(m.account);w.revision++;
+        MailBody cached=bodies.get(m);
+        if(cached!=null){showBody(m,cached);return;}
+        base("opening","Message",true);
+        int request=generation;
+        LinearLayout panel=column();pad(panel,16,16,16,16);
+        fill(panel,label(m.subject,20,ink,true));gap(panel,8);
+        fill(panel,label(m.sender,15,ink,true));fill(panel,label(m.address,13,muted,false));
+        gap(panel,18);fill(panel,new ProgressBar(this));fill(content,panel);
+        w.submit(()->w.body(m),(body,error)->{
+            if(!active(w,m.account)||request!=generation)return;
+            if(error!=null){inbox();alert("Could not open message",safeError(error));return;}
+            if(body.cacheBytes()<8*MailBody.MB-4096)bodies.put(m,body);
+            showBody(m,body);
+        });
+    }
+    void showBody(MailService.Item m,MailBody body){
+        reader(m,body,downloadImages);
+        if(!m.read)changeFlag(m,Flags.Flag.SEEN,true);
     }
     void closeReader(){
         if(mailReader!=null){mailReader.close();mailReader=null;}
@@ -478,14 +557,17 @@ public class MainActivity extends Activity {
         try{
             mailReader=new MailReader(this,m,body,remote,dark);
             content.addView(mailReader.view,new LinearLayout.LayoutParams(-1,0,1));
-        }catch(RuntimeException unavailable){
-            closeReader();
-            LinearLayout panel=column();pad(panel,16,16,16,16);
-            fill(panel,label(m.subject,20,ink,true));fill(panel,label(m.address,14,muted,false));gap(panel,12);
-            TextView text=label(body.quote,16,ink,false);text.setTextIsSelectable(true);fill(panel,text);
-            content.addView(scroll(panel),new LinearLayout.LayoutParams(-1,0,1));
-            toast("HTML viewer unavailable. Showing text.");
-        }
+        }catch(RuntimeException unavailable){textReader(m,body);}
+    }
+    void textReader(MailService.Item m,MailBody body){
+        closeReader();
+        content.removeAllViews();
+        LinearLayout panel=column();pad(panel,16,16,16,16);
+        fill(panel,label(m.subject,20,ink,true));fill(panel,label(m.sender,15,ink,true));
+        fill(panel,label(m.address,14,muted,false));gap(panel,12);
+        TextView text=label(body.quote.isEmpty()?"No text alternative for this message.":body.quote,16,ink,false);
+        text.setTextIsSelectable(true);fill(panel,text);
+        content.addView(scroll(panel),new LinearLayout.LayoutParams(-1,0,1));
     }
     void savePicture(MailReader.Picture picture){
         Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -509,11 +591,16 @@ public class MainActivity extends Activity {
         },ok->toast("Image saved"),null);
     }
     void messageActions(MailService.Item m,MailBody body){
-        String[] opts={m.starred?"Unstar":"Star","Mark unread","Archive",category.equals("Trash")?"Restore to Inbox":"Move to Trash","Forward"};
+        String[] opts={m.starred?"Unstar":"Star","Mark unread","Archive",category.equals("Trash")?"Restore to Inbox":"Move to Trash","Forward",mailReader==null?"Show HTML":"Show plain text"};
         new AlertDialog.Builder(this).setTitle("Message actions").setItems(opts,(d,i)->{
-            if(i==0)task("Updating message…",()->{MailService.flag(m,Flags.Flag.FLAGGED,!m.starred);return true;},r->{m.starred=!m.starred;toast(m.starred?"Starred":"Unstarred");},null);
-            if(i==1)task("Updating message…",()->{MailService.flag(m,Flags.Flag.SEEN,false);return true;},r->{m.read=false;inbox();},null);
-            if(i==2||i==3){String target=i==2?"Archive":category.equals("Trash")?"Inbox":"Trash";new AlertDialog.Builder(this).setTitle("Move message to "+target+"?").setNegativeButton("Cancel",null).setPositiveButton("Move",(a,b)->task("Moving message…",()->{MailService.move(m,target);return true;},r->{messages.remove(m);inbox();},null)).show();}
+            if(i==0){changeFlag(m,Flags.Flag.FLAGGED,!m.starred);toast(m.starred?"Starred":"Unstarred");}
+            if(i==1){changeFlag(m,Flags.Flag.SEEN,false);inbox();}
+            if(i==2||i==3){
+                String target=i==2?"Archive":category.equals("Trash")?"Inbox":"Trash";
+                new AlertDialog.Builder(this).setTitle("Move message to "+target+"?").setNegativeButton("Cancel",null)
+                    .setPositiveButton("Move",(a,b)->swipeMove(m,target)).show();
+            }
+            if(i==5){if(mailReader==null)reader(m,body,downloadImages);else textReader(m,body);}
             if(i==4)compose(m.account.id,"","Fwd: "+m.subject,"\n\n— Forwarded message —\n"+body.quote);
         }).show();
     }
@@ -537,11 +624,14 @@ public class MainActivity extends Activity {
         fill(panel,images);
         fill(panel,label("Images load when you open mail. Remote images can tell senders you opened a message. Turn this off to load them individually.",13,muted,false));
         gap(panel,20);
-        fill(panel,label("MyMail Android 0.1.9",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
+        fill(panel,label("MyMail Android 0.1.10",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
     }
     void saveAccounts()throws Exception{JSONArray arr=new JSONArray();for(Account a:accounts)arr.put(a.json());vault.put("accounts",arr.toString());}
     void remove(Account a){if(storageFailed)return;new AlertDialog.Builder(this).setTitle("Remove "+a.email+"?").setMessage("This removes the account and saved credentials from this phone, not your server mailbox.").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,i)->{
         int index=accounts.indexOf(a);accounts.remove(a);try{saveAccounts();}catch(Exception e){accounts.add(index,a);alert("Could not remove account","Encrypted storage could not be updated.");return;}
+        MailboxWorker removed=workers.remove(a.id);
+        if(removed!=null)removed.close();
+        bodies.evictAll();
         importanceFor(a).edit().clear().apply();
         messages.removeIf(m->m.account.id.equals(a.id));errors.remove(a.id);olderUnread.remove(a.id);
         if(accountFilter.equals(a.id))rememberMailbox(accounts.isEmpty()?"":accounts.get(0).id);

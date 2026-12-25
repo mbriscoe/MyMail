@@ -19,6 +19,10 @@ import org.jsoup.safety.Safelist;
 /** A detached message. No live IMAP handles or sender-supplied image URLs reach the view. */
 final class MailBody {
     static final String ORIGIN="https://message.invalid/";
+    static final String DOCUMENT=ORIGIN+"message.html";
+    static boolean isDocument(boolean main,String method,String path){
+        return main&&"GET".equals(method)&&DOCUMENT.equals(path);
+    }
     static final int MB=1024*1024, MAX_IMAGE=6*MB, MAX_IMAGES=64;
     static final class Image {
         final String remote;
@@ -33,6 +37,11 @@ final class MailBody {
     String html="",quote="";
     boolean hasRemote=false,plain=false;
 
+    long cacheBytes(){
+        long size=2L*(html.length()+quote.length());
+        for(Image image:images.values())if(image.data!=null)size+=image.data.length;
+        return size;
+    }
     static MimeMultipart outgoing(String text)throws MessagingException{
         MimeMultipart alternatives=new MimeMultipart("alternative");
         MimeBodyPart original=new MimeBodyPart();

@@ -10,6 +10,7 @@ final class MailService {
         Account account; String folder, sender, address, subject, preview=""; long uid, validity, date; boolean read, starred;
         String importanceKey;
         boolean important;
+        final PendingFlag seenChanges=new PendingFlag(),starChanges=new PendingFlag();
     }
     // Prefer the Message-ID from the IMAP envelope so moving mail keeps its local flag.
     // Store only a digest, scoped to this account by the caller.
@@ -28,6 +29,9 @@ final class MailService {
     static Session session(Account a) {
         Properties p=new Properties();
         p.setProperty("mail.imaps.ssl.checkserveridentity","true");
+        p.setProperty("mail.imaps.fetchsize","131072");
+        // A cancelled body load must not implicitly mark the message read.
+        p.setProperty("mail.imaps.peek","true");
         p.setProperty("mail.imaps.connectiontimeout","15000");
         p.setProperty("mail.imaps.timeout","25000");
         p.setProperty("mail.imaps.writetimeout","25000");
@@ -69,8 +73,8 @@ final class MailService {
             olderUnread=!hasOlder?0:serverUnread<loadedUnread?-1:serverUnread-loadedUnread;
         }
     }
-    static FolderPage list(Account a,String category) throws Exception {
-        Store s=connect(a); IMAPFolder f=null;
+    static FolderPage list(Store s,Account a,String category) throws Exception {
+        IMAPFolder f=null;
         try{
             f=(IMAPFolder)s.getFolder(folder(s,category));
             int serverUnread=-1;
@@ -93,31 +97,8 @@ final class MailService {
                 x.subject=m.getSubject()==null?"(No subject)":m.getSubject();Date d=m.getSentDate();x.date=d==null?0:d.getTime();out.add(x);
             }
             return new FolderPage(out,serverUnread,!category.equals("Starred")&&n>ms.length);
-        }finally{if(f!=null&&f.isOpen())f.close(false);s.close();}
+        }finally{if(f!=null&&f.isOpen())f.close(false);}
     }
-    interface Operation<T>{T apply(IMAPFolder f,Message m)throws Exception;}
-    static <T>T with(Item x,Operation<T> op)throws Exception{
-        Store s=connect(x.account); IMAPFolder f=null;
-        try{f=(IMAPFolder)s.getFolder(x.folder);f.open(Folder.READ_WRITE);
-            if(f.getUIDValidity()!=x.validity)throw new MessagingException("Folder changed. Refresh before continuing.");
-            Message m=f.getMessageByUID(x.uid);if(m==null)throw new MessagingException("Message no longer available. Refresh inbox.");
-            return op.apply(f,m);
-        }finally{if(f!=null&&f.isOpen())f.close(false);s.close();}
-    }
-    static MailBody body(Item x)throws Exception{
-        return with(x,(f,m)->{
-            MailBody body=MailBody.read(m);
-            m.setFlag(Flags.Flag.SEEN,true);
-            return body;
-        });
-    }
-    static void flag(Item x,Flags.Flag flag,boolean value)throws Exception{with(x,(f,m)->{m.setFlag(flag,value);return null;});}
-    static void move(Item x,String category)throws Exception{with(x,(f,m)->{
-        Folder dest=f.getStore().getFolder(folder(f.getStore(),category));
-        if(dest.getFullName().equals(f.getFullName()))return null;
-        // UID MOVE avoids expunging unrelated messages. Refuse servers without MOVE.
-        f.moveMessages(new Message[]{m},dest);return null;
-    });}
     static boolean send(Account a,String to,String subject,String text)throws Exception{
         Session s=session(a); MimeMessage m=new MimeMessage(s);m.setFrom(new InternetAddress(a.email));m.setRecipients(Message.RecipientType.TO,InternetAddress.parse(to,true));m.setSubject(subject,"UTF-8");m.setContent(MailBody.outgoing(text));m.setSentDate(new Date());m.saveChanges();
         Transport t=s.getTransport("smtp");try{t.connect(a.smtp,a.smtpPort,a.email,a.password);t.sendMessage(m,m.getAllRecipients());}finally{try{t.close();}catch(Exception ignored){}}

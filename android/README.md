@@ -1,6 +1,14 @@
-# MyMail for Android — development preview 0.1.9
+# MyMail for Android — development preview 0.1.10
 
 A separate, standalone native Android adaptation of Mark's MyMail Windows desktop project (https://github.com/mbriscoe/MyMail), reviewed at commit 73e8e7db5971cdcfc49a431eed6c72c2ac9f7f3e. This version uses the original icon and navy/blue palette. No desktop project files have been changed. The application communicates directly with mail providers rather than exposing the original desktop's local single-user server.
+
+## Reader and sync changes in 0.1.10
+
+The reader serves the prepared email from memory. A failed page falls back to the text alternative. Choose **Message actions → Show plain text** to switch manually. Missing pictures do not prevent the rest of the email from opening.
+
+The inbox updates immediately when you star, change read status, archive or move to Trash. Changes sync in order for each account. Failed changes revert in the list, with a prompt to refresh if the server outcome is uncertain. Pending changes require a connection and are not saved as an offline queue.
+
+Accounts refresh independently. MyMail reuses active mail connections for up to 60 seconds of idle time. The app keeps up to 8 MiB of opened message bodies in memory for quicker reopening. Remote images still follow the image privacy setting.
 
 ## Updates from GitHub
 

@@ -19,7 +19,13 @@ final class RemotePictures {
             return addresses;
         }).build();
     private volatile boolean closed;
-    private int remaining=16*MailBody.MB;
+    private final java.util.concurrent.Semaphore slots=new java.util.concurrent.Semaphore(3);
+    private volatile int remaining=16*MailBody.MB;
+    private synchronized boolean charge(int bytes){
+        if(bytes>remaining)return false;
+        remaining-=bytes;
+        return true;
+    }
 
     static boolean isPublic(InetAddress address){
         if(address.isAnyLocalAddress()||address.isLoopbackAddress()||address.isLinkLocalAddress()
@@ -39,7 +45,11 @@ final class RemotePictures {
         return host.contains(".")&&!host.contains(":")&&!host.matches("[0-9.]+")
             &&!host.endsWith(".local")&&!host.endsWith(".localhost")&&!host.endsWith(".invalid");
     }
-    synchronized byte[] fetch(String location)throws IOException{
+    byte[] fetch(String location)throws IOException{
+        try{slots.acquire();}catch(InterruptedException e){Thread.currentThread().interrupt();return null;}
+        try{return download(location);}finally{slots.release();}
+    }
+    private byte[] download(String location)throws IOException{
         HttpUrl url=HttpUrl.parse(location);
         for(int hops=0;hops<=4&&!closed&&remaining>0&&allowed(url);hops++){
             Request request=new Request.Builder().url(url).header("Accept","image/*").build();
@@ -53,9 +63,15 @@ final class RemotePictures {
                 ResponseBody body=response.body();
                 int limit=Math.min(remaining,MailBody.MAX_IMAGE);
                 if(!response.isSuccessful()||body==null||body.contentLength()>limit)return null;
-                byte[] bytes=MailBody.readImage(body.byteStream(),limit);
-                remaining-=bytes.length;
-                return bytes;
+                java.io.InputStream metered=new java.io.FilterInputStream(body.byteStream()){
+                    @Override public int read(byte[] buf,int off,int len)throws IOException{
+                        if(closed)throw new IOException("Image transfer ended");
+                        int n=super.read(buf,off,Math.max(1,Math.min(len,remaining)));
+                        if(n>0&&!charge(n))throw new IOException("Message image limit reached");
+                        return n;
+                    }
+                };
+                return MailBody.readImage(metered,limit);
             }
         }
         return null;

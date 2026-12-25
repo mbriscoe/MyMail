@@ -32,13 +32,16 @@ final class MailReader extends WebViewClient {
     }
     private final MainActivity activity;
     private final MailBody message;
+    private final MailService.Item item;
+    private final byte[] page;
     private final RemotePictures client;
     private final Map<String,Picture> loaded=Collections.synchronizedMap(new HashMap<>());
     final WebView view;
     private volatile boolean disposed;
 
     MailReader(MainActivity activity,MailService.Item item,MailBody message,boolean remote,boolean dark){
-        this.activity=activity;this.message=message;
+        this.activity=activity;this.message=message;this.item=item;
+        page=document(item,message,dark).getBytes(java.nio.charset.StandardCharsets.UTF_8);
         client=remote&&message.hasRemote?new RemotePictures():null;
         view=new WebView(activity);
         WebSettings prefs=view.getSettings();
@@ -70,9 +73,9 @@ final class MailReader extends WebViewClient {
             }
             return false;
         });
-        view.loadDataWithBaseURL(MailBody.ORIGIN,document(item,message,dark),"text/html","UTF-8",null);
+        view.loadUrl(MailBody.DOCUMENT);
     }
-    private static String document(MailService.Item m,MailBody body,boolean dark){
+    static String document(MailService.Item m,MailBody body,boolean dark){
         String paper=dark?"#121c29":"#fff",ink=dark?"#e8eef7":"#202e42",muted=dark?"#b0c1d8":"#566477";
         String header="<div id='details'><h1>"+MailBody.escape(m.subject)+"</h1><b>"+MailBody.escape(m.sender)
             +"</b><div>"+MailBody.escape(m.address)+"<br>"+MailBody.escape(m.account.email)+"</div></div>";
@@ -100,8 +103,14 @@ final class MailReader extends WebViewClient {
             new ByteArrayInputStream(new byte[0]));
     }
     @Override public WebResourceResponse shouldInterceptRequest(WebView web,WebResourceRequest request){
-        if(disposed||request.isForMainFrame()||!"GET".equals(request.getMethod()))return blocked();
+        if(disposed||!"GET".equals(request.getMethod()))return blocked();
         String path=request.getUrl().toString();
+        // Serve exactly one in-memory top-level document. Never delegate to the network.
+        if(MailBody.isDocument(request.isForMainFrame(),request.getMethod(),path)){
+            return new WebResourceResponse("text/html","UTF-8",200,"OK",
+                Collections.singletonMap("Cache-Control","no-store"),new ByteArrayInputStream(page));
+        }
+        if(request.isForMainFrame())return blocked();
         MailBody.Image source=message.images.get(path);
         if(source==null)return blocked();
         Picture picture=loaded.get(path);
@@ -117,6 +126,20 @@ final class MailReader extends WebViewClient {
         headers.put("Cache-Control","no-store");headers.put("X-Content-Type-Options","nosniff");
         return new WebResourceResponse(picture.type,null,200,"OK",headers,new ByteArrayInputStream(picture.data));
     }
+    private void fallback(){
+        new Handler(Looper.getMainLooper()).post(()->{
+            if(!disposed&&!activity.isFinishing()&&!activity.isDestroyed())activity.textReader(item,message);
+        });
+    }
+    @Override public void onReceivedError(WebView web,WebResourceRequest request,WebResourceError error){
+        if(request.isForMainFrame())fallback();
+    }
+    @Override public void onReceivedHttpError(WebView web,WebResourceRequest request,WebResourceResponse response){
+        if(request.isForMainFrame())fallback();
+    }
+    @Override public boolean onRenderProcessGone(WebView web,RenderProcessGoneDetail detail){
+        fallback();return true;
+    }
     @Override public boolean shouldOverrideUrlLoading(WebView web,WebResourceRequest request){
         Uri uri=request.getUrl();
         if(!disposed&&request.isForMainFrame()&&request.hasGesture()&&MailBody.webLink(uri.toString())){
@@ -131,7 +154,7 @@ final class MailReader extends WebViewClient {
     void close(){
         disposed=true;
         if(client!=null)client.close();
-        view.stopLoading();
+
         if(view.getParent() instanceof ViewGroup)((ViewGroup)view.getParent()).removeView(view);
         view.destroy();
         loaded.clear();
