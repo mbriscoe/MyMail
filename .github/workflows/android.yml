@@ -35,18 +35,34 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          if [[ -z "${MYMAIL_SIGNING_BUNDLE:-}" || "$MYMAIL_SIGNING_BUNDLE" != *:* ]]; then
-            echo "::error::Permanent signing secret MYMAIL_ANDROID_SIGNING is missing. Refusing to create an incompatible APK."
-            exit 1
-          fi
+          # Accept accidental clipboard wrappers/line wrapping, but only the original key format.
           export MYMAIL_KEYSTORE_PATH="$RUNNER_TEMP/mymail-signing.p12"
-          export MYMAIL_KEYSTORE_PASSWORD="$(printf '%s' "${MYMAIL_SIGNING_BUNDLE%%:*}" | tr -d '[:space:]')"
-          echo "::add-mask::$MYMAIL_KEYSTORE_PASSWORD"
           trap 'rm -f "$MYMAIL_KEYSTORE_PATH"' EXIT
-          if ! printf '%s' "${MYMAIL_SIGNING_BUNDLE#*:}" | tr -d '[:space:]' | base64 --decode > "$MYMAIL_KEYSTORE_PATH"; then
-            echo "::error::The signing bundle is not valid Base64. Copy the complete private signing file, including the colon, into the repository Actions secret."
-            exit 1
-          fi
+          MYMAIL_KEYSTORE_PASSWORD=$(python3 - <<'PY'
+          import os, re, base64, sys
+          from pathlib import Path
+          raw = os.environ.get("MYMAIL_SIGNING_BUNDLE", "")
+          if not raw:
+              sys.exit("::error::Signing secret is empty or missing.")
+          clean = re.sub(r"[\s\u200b\u200c\u200d\u2060\ufeff]+", "", raw)
+          m = re.search(r"([A-Za-z0-9_-]{43}):([A-Za-z0-9+/]{4598}==)", clean)
+          if not m:
+              if re.search(r"(?:https?://|sandbox:|chatgpt\.com/)", clean, re.I):
+                  reason = "The saved secret appears to be a file link, not the file contents."
+              elif len(clean) < 4644:
+                  reason = "The saved secret is incomplete; use the entire private signing file."
+              else:
+                  reason = "The saved secret has unexpected characters or formatting."
+              sys.exit("::error::" + reason)
+          key = base64.b64decode(m.group(2), validate=True)
+          if len(key) != 3448:
+              sys.exit("::error::The signing file is incomplete or altered.")
+          Path(os.environ["MYMAIL_KEYSTORE_PATH"]).write_bytes(key)
+          print(m.group(1))
+          PY
+          )
+          export MYMAIL_KEYSTORE_PASSWORD
+          echo "::add-mask::$MYMAIL_KEYSTORE_PASSWORD"
           unset MYMAIL_SIGNING_BUNDLE
           cert=$(keytool -exportcert -alias mymail -storetype PKCS12 -keystore "$MYMAIL_KEYSTORE_PATH" -storepass:env MYMAIL_KEYSTORE_PASSWORD | sha256sum | cut -d ' ' -f 1)
           if [[ "$cert" != "$EXPECTED_CERT_SHA256" ]]; then
