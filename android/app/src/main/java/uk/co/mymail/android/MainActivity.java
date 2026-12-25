@@ -25,6 +25,7 @@ public class MainActivity extends Activity {
     private final Map<String,String> errors=new LinkedHashMap<>();
     private final Map<String,Integer> olderUnread=new HashMap<>();
     private final Map<String,TextView> unreadBadges=new LinkedHashMap<>();
+    private AppUpdates updates;
     private Vault vault; private LinearLayout root,content,list,header; private TextView status;
     private String screen="inbox",category="Inbox",accountFilter="",query="";
     private boolean unreadOnly=false;
@@ -40,7 +41,7 @@ public class MainActivity extends Activity {
     private final String[] folders={"Inbox","Starred","Sent","Archive","Trash"};
     interface Work<T>{T run()throws Exception;}
     interface Done<T>{void done(T result);}
-    @Override public void onCreate(Bundle b){super.onCreate(b);vault=new Vault(this);
+    @Override public void onCreate(Bundle b){super.onCreate(b);vault=new Vault(this);updates=new AppUpdates(this,vault);
         unreadOnly=b!=null&&b.getBoolean("unreadOnly");
         downloadImages=getPreferences(MODE_PRIVATE).getBoolean("downloadImages",true);
         dark=getPreferences(0).getBoolean("dark",false);
@@ -59,8 +60,10 @@ public class MainActivity extends Activity {
         super.onSaveInstanceState(state);
         state.putBoolean("unreadOnly",unreadOnly);
     }
-    @Override protected void onPause(){if(showPassword!=null)showPassword.setChecked(false);super.onPause();}
-    @Override public void onDestroy(){closeReader();executor.shutdownNow();super.onDestroy();}
+    boolean canPresentUpdate(){return !loading&&screen.equals("inbox")&&!isFinishing();}
+    @Override protected void onResume(){super.onResume();updates.resume();}
+    @Override protected void onPause(){updates.pause();if(showPassword!=null)showPassword.setChecked(false);super.onPause();}
+    @Override public void onDestroy(){updates.destroy();closeReader();executor.shutdownNow();super.onDestroy();}
     int dp(float n){return (int)(getResources().getDisplayMetrics().density*n+.5f);}
     GradientDrawable bg(int c,float radius){GradientDrawable g=new GradientDrawable();g.setColor(c);g.setCornerRadius(dp(radius));return g;}
     GradientDrawable outline(int c,float radius){GradientDrawable g=bg(c,radius);g.setStroke(dp(1),line);return g;}
@@ -119,11 +122,12 @@ public class MainActivity extends Activity {
         return "Operation failed ("+n+"). Your changes may be incomplete. Refresh before retrying.";
     }
     void navigation(){
-        List<String> options=new ArrayList<>(Arrays.asList(folders));options.add("Local draft");options.add("Accounts");options.add(dark?"Light appearance":"Dark appearance");
+        List<String> options=new ArrayList<>(Arrays.asList(folders));options.add("Local draft");options.add("Accounts");options.add("App updates");options.add(dark?"Light appearance":"Dark appearance");
         new AlertDialog.Builder(this).setTitle("MyMail").setItems(options.toArray(new String[0]),(d,i)->{
             if(i<folders.length){category=folders[i];query="";clearMail();inbox();refresh();}
             else if(i==folders.length)compose(draftAccount,draftTo,draftSubject,draftBody);
             else if(i==folders.length+1)settings();
+            else if(i==folders.length+2)updates.menu();
             else{dark=!dark;getPreferences(0).edit().putBoolean("dark",dark).apply();inbox();}
         }).show();
     }
@@ -533,7 +537,7 @@ public class MainActivity extends Activity {
         fill(panel,images);
         fill(panel,label("Images load when you open mail. Remote images can tell senders you opened a message. Turn this off to load them individually.",13,muted,false));
         gap(panel,20);
-        fill(panel,label("MyMail Android 0.1.8",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
+        fill(panel,label("MyMail Android 0.1.9",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
     }
     void saveAccounts()throws Exception{JSONArray arr=new JSONArray();for(Account a:accounts)arr.put(a.json());vault.put("accounts",arr.toString());}
     void remove(Account a){if(storageFailed)return;new AlertDialog.Builder(this).setTitle("Remove "+a.email+"?").setMessage("This removes the account and saved credentials from this phone, not your server mailbox.").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,i)->{

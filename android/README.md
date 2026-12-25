@@ -1,6 +1,14 @@
-# MyMail for Android — development preview 0.1.8
+# MyMail for Android — development preview 0.1.9
 
 A separate, standalone native Android adaptation of Mark's MyMail Windows desktop project (https://github.com/mbriscoe/MyMail), reviewed at commit 73e8e7db5971cdcfc49a431eed6c72c2ac9f7f3e. This version uses the original icon and navy/blue palette. No desktop project files have been changed. The application communicates directly with mail providers rather than exposing the original desktop's local single-user server.
+
+## Updates from GitHub
+
+Install this preview over the existing signed app. Under **☰ → App updates**, choose **Sign in on GitHub**. The browser opens GitHub's fine-grained token form. Select only **mbriscoe/MyMail**, give **Actions** read-only access, and leave other optional permissions off. Copy the generated token directly into the masked field in MyMail and tap **Connect & check**. The form proposes 90 days. Reconnect when the token expires. Never send the token in chat. Disconnect removes it from this device. Revoke it on GitHub to invalidate it.
+
+The updater checks while the inbox is in the foreground, on launch, on return after at least a minute since the last check, and about every 15 minutes while open. Choose **Check for updates now** for an immediate check. **Later** defers automatic offers for the same build for a day. You can disable automatic downloads without disconnecting.
+
+The updater retrieves the latest successful push or manual Android workflow build from the android-preview branch. It checks the archive checksum, the single expected APK, package ID, pinned signing certificate and version. A new version opens an installation prompt. On first use Android may ask you to allow installs from MyMail. Approve the Android update screen to finish. There is no background service or unattended installation.
 
 ## Choosing a mailbox
 
