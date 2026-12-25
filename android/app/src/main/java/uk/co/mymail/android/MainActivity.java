@@ -26,6 +26,7 @@ public class MainActivity extends Activity {
     private boolean dark=false,loading=false,storageFailed=false; private int generation=0;
     private int navy=0xff17273e,accent=0xff2563b0,paper,ink,muted,line,soft;
     private EditText composeTo,composeSubject,composeBody; private Spinner composeAccount;
+    private CheckBox showPassword;
     private String draftAccount="",draftTo="",draftSubject="",draftBody="";
     private final String[] folders={"Inbox","Starred","Sent","Archive","Trash"};
     interface Work<T>{T run()throws Exception;}
@@ -38,6 +39,7 @@ public class MainActivity extends Activity {
         }catch(Exception e){storageFailed=true;}
         inbox();if(storageFailed)alert("Encrypted storage unavailable","Existing data could not be decrypted. Do not add or remove accounts until the storage problem is resolved.");else if(!accounts.isEmpty())refresh();
     }
+    @Override protected void onPause(){if(showPassword!=null)showPassword.setChecked(false);super.onPause();}
     @Override public void onDestroy(){executor.shutdownNow();super.onDestroy();}
     int dp(float n){return (int)(getResources().getDisplayMetrics().density*n+.5f);}
     GradientDrawable bg(int c,float radius){GradientDrawable g=new GradientDrawable();g.setColor(c);g.setCornerRadius(dp(radius));return g;}
@@ -54,7 +56,7 @@ public class MainActivity extends Activity {
     TextView primary(String s,Runnable run){TextView t=action(s,Color.WHITE,run);t.setBackground(bg(accent,12));return t;}
     void separator(LinearLayout l){View v=new View(this);v.setBackgroundColor(line);l.addView(v,new LinearLayout.LayoutParams(-1,dp(1)));}
     ScrollView scroll(LinearLayout child){ScrollView s=new ScrollView(this);s.setFillViewport(true);s.addView(child);return s;}
-    void base(String name,String title,boolean back){screen=name;generation++;colors();root=column();root.setBackgroundColor(paper);
+    void base(String name,String title,boolean back){if(showPassword!=null){showPassword.setChecked(false);showPassword=null;}screen=name;generation++;colors();root=column();root.setBackgroundColor(paper);
         if(Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());v.setPadding(i.left,i.top,i.right,i.bottom);return insets;});
         getWindow().setStatusBarColor(navy);getWindow().setNavigationBarColor(navy);
         setContentView(root);root.requestApplyInsets();
@@ -117,6 +119,8 @@ public class MainActivity extends Activity {
             TextView hint=label(accounts.isEmpty()?"Add an IMAP / SMTP account to start reading mail.":"Refresh your mailbox or change the search.",14,muted,false);hint.setGravity(Gravity.CENTER);fill(empty,hint);gap(empty,18);
             if(accounts.isEmpty())empty.addView(primary("Add account",this::addAccount));fill(list,empty);return;
         }
+        String swipeHint=category.equals("Trash")?"Swipe right to archive":category.equals("Archive")?"Swipe left to delete":"Swipe left to delete  ·  Swipe right to archive";
+        TextView guide=label(swipeHint,12,muted,false);pad(guide,18,9,18,9);fill(list,guide);
         SimpleDateFormat sdf=new SimpleDateFormat("d MMM",Locale.UK);
         for(MailService.Item m:items){
             LinearLayout card=row();pad(card,18,14,12,14);card.setBackgroundColor(m.read?paper:soft);
@@ -125,8 +129,16 @@ public class MainActivity extends Activity {
             LinearLayout data=column();pad(data,12,0,5,0);LinearLayout first=row();TextView sender=label(m.sender,15,ink,!m.read);sender.setMaxLines(1);sender.setEllipsize(TextUtils.TruncateAt.END);weight(first,sender);first.addView(label(m.date>0?sdf.format(new Date(m.date)):"",11,muted,false));fill(data,first);
             gap(data,4);TextView subject=label(m.subject,15,ink,!m.read);subject.setMaxLines(2);subject.setEllipsize(TextUtils.TruncateAt.END);fill(data,subject);gap(data,4);fill(data,label(m.account.email,11,muted,false));weight(card,data);
             TextView star=action(m.starred?"★":"☆",m.starred?0xffb88726:muted,()->changeFlag(m,Flags.Flag.FLAGGED,!m.starred));star.setContentDescription(m.starred?"Unstar":"Star");card.addView(star);
-            card.setOnClickListener(v->openMessage(m));card.setFocusable(true);fill(list,card);separator(list);
+            card.setOnClickListener(v->openMessage(m));card.setFocusable(true);
+            SwipeRow swipe=new SwipeRow(this,card,!category.equals("Trash"),!category.equals("Archive"),
+                ()->swipeMove(m,"Trash"),()->swipeMove(m,"Archive"));
+            fill(list,swipe);separator(list);
         }
+    }
+    void swipeMove(MailService.Item m,String target){
+        if(loading)return;
+        task(target.equals("Trash")?"Moving to Trash…":"Archiving…",()->{MailService.move(m,target);return true;},
+            result->{messages.remove(m);renderList();toast(target.equals("Trash")?"Moved to Trash":"Archived");},null);
     }
     void refresh(){
         if(accounts.isEmpty()){renderList();return;}final ArrayList<Account> snapshot=new ArrayList<>(accounts);final String folder=category;
@@ -166,7 +178,7 @@ public class MainActivity extends Activity {
         for(Account a:accounts){LinearLayout item=row();pad(item,10,9,5,9);item.setBackground(bg(soft,10));LinearLayout descr=column();fill(descr,label(a.email,15,ink,true));fill(descr,label(a.imap,12,muted,false));weight(item,descr);item.addView(action("Remove",accent,()->remove(a)));fill(panel,item);gap(panel,8);}
         if(accounts.isEmpty())fill(panel,label("No accounts connected.",15,muted,false));gap(panel,15);fill(panel,primary("Add IMAP / SMTP account",this::addAccount));gap(panel,20);
         fill(panel,label("Appearance",18,ink,true));Switch sw=new Switch(this);sw.setText("Dark mode");sw.setTextColor(ink);sw.setChecked(dark);sw.setOnCheckedChangeListener((v,c)->{dark=c;getPreferences(0).edit().putBoolean("dark",c).apply();settings();});fill(panel,sw);gap(panel,20);
-        fill(panel,label("MyMail Android 0.1.0",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
+        fill(panel,label("MyMail Android 0.1.1",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
     }
     void saveAccounts()throws Exception{JSONArray arr=new JSONArray();for(Account a:accounts)arr.put(a.json());vault.put("accounts",arr.toString());}
     void remove(Account a){if(storageFailed)return;new AlertDialog.Builder(this).setTitle("Remove "+a.email+"?").setMessage("This removes the account and saved credentials from this phone, not your server mailbox.").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,i)->{
@@ -179,6 +191,14 @@ public class MainActivity extends Activity {
         fill(form,label("Connect your mailbox",22,ink,true));gap(form,6);fill(form,label("Use your provider's app password where required. Passwords are stored in Android Keystore-encrypted storage.",14,muted,false));gap(form,18);
         EditText email=field(form,"Email address","",android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         EditText pass=field(form,"Password or app password","",android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        showPassword=new CheckBox(this);showPassword.setText("Show password");showPassword.setTextColor(ink);
+        showPassword.setMinHeight(dp(48));showPassword.setChecked(false);
+        showPassword.setOnCheckedChangeListener((button,visible)->{
+            int start=pass.getSelectionStart(),end=pass.getSelectionEnd();
+            pass.setTransformationMethod(visible?null:android.text.method.PasswordTransformationMethod.getInstance());
+            if(start>=0&&end>=0)pass.setSelection(Math.min(start,pass.length()),Math.min(end,pass.length()));
+        });
+        fill(form,showPassword);gap(form,8);
         EditText imap=field(form,"IMAP server (TLS port 993)","",android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
         EditText smtp=field(form,"SMTP server","",android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
         EditText port=field(form,"SMTP port (465 TLS / 587 STARTTLS)","587",android.text.InputType.TYPE_CLASS_NUMBER);

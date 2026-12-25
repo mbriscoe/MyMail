@@ -1,4 +1,4 @@
-# MyMail for Android — development preview 0.1.0
+# MyMail for Android — development preview 0.1.1
 
 A separate, standalone native Android adaptation of Mark's MyMail Windows desktop project (https://github.com/mbriscoe/MyMail), reviewed at commit 73e8e7db5971cdcfc49a431eed6c72c2ac9f7f3e. This version uses the original icon and navy/blue palette. No desktop project files have been changed. The application communicates directly with mail providers rather than exposing the original desktop's local single-user server.
 
@@ -10,6 +10,8 @@ A separate, standalone native Android adaptation of Mark's MyMail Windows deskto
 - Each refresh loads up to 60 recent messages for the selected folder, per account.
 - Inbox, Sent, Archive, Trash, and starred messages among the 60 most recent inbox messages per account; special-use folder discovery. Servers without a supported IMAP MOVE operation may reject move requests gracefully.
 - Read/unread and star/unstar, archive, trash and restore, compose, reply and forward (text).
+- Swipe left to move a message to Trash; swipe right to archive. Swipes require a deliberate horizontal drag and use the provider's existing folder and MOVE support; no permanent deletion. Delete is disabled in Trash and archive is disabled in Archive.
+- Account setup has a Show password checkbox, masked by default and when the application pauses.
 - One manually saved local draft; saving another replaces it.
 - Light/dark appearance, original launcher icon.
 - Accounts and local draft encrypted with AES-GCM using an Android Keystore key; Android backup disabled.
@@ -35,7 +37,7 @@ Sent-folder copy is attempted after SMTP accepts the message. A failed copy is r
 
 ## Status and limitations
 
-This is an initial source implementation, not a compiled or production-tested application. Java syntax was parsed with JDK tooling and all Android resource XML was parsed; the original PNG icon was checked. Android dependency resolution, compilation, lint, runtime behaviour, IMAP/SMTP behaviour and device UI have **not** yet been verified because the execution environment does not have Android SDK or Gradle. No real mail account was connected or changed.
+This is a development preview. The 0.1.0 APK previously compiled and passed Android lint on GitHub Actions. The 0.1.1 workflow builds and checks the new changes. Device UI behaviour and live IMAP/SMTP still require testing. No real mail account was connected or changed. Debug builds made by separate hosted runners may use different signing keys; if Android rejects an upgrade, uninstalling the older preview will remove its local account settings and draft.
 
 Remaining desktop parity: Gmail OAuth, Google Calendar, contacts, reminders, tasks, labels, favourites, snoozing, full-mailbox search/pagination, attachments, rich-text compose, HTML formatting and signatures, offline mail storage, background sync and notifications. The current mail list is memory-only. Compose content must be manually saved as a draft before Android terminates the process. The app is not intended as a production-ready email client.
 
