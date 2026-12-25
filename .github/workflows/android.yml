@@ -40,10 +40,13 @@ jobs:
             exit 1
           fi
           export MYMAIL_KEYSTORE_PATH="$RUNNER_TEMP/mymail-signing.p12"
-          export MYMAIL_KEYSTORE_PASSWORD="${MYMAIL_SIGNING_BUNDLE%%:*}"
+          export MYMAIL_KEYSTORE_PASSWORD="$(printf '%s' "${MYMAIL_SIGNING_BUNDLE%%:*}" | tr -d '[:space:]')"
           echo "::add-mask::$MYMAIL_KEYSTORE_PASSWORD"
           trap 'rm -f "$MYMAIL_KEYSTORE_PATH"' EXIT
-          printf '%s' "${MYMAIL_SIGNING_BUNDLE#*:}" | base64 --decode > "$MYMAIL_KEYSTORE_PATH"
+          if ! printf '%s' "${MYMAIL_SIGNING_BUNDLE#*:}" | tr -d '[:space:]' | base64 --decode > "$MYMAIL_KEYSTORE_PATH"; then
+            echo "::error::The signing bundle is not valid Base64. Copy the complete private signing file, including the colon, into the repository Actions secret."
+            exit 1
+          fi
           unset MYMAIL_SIGNING_BUNDLE
           cert=$(keytool -exportcert -alias mymail -storetype PKCS12 -keystore "$MYMAIL_KEYSTORE_PATH" -storepass:env MYMAIL_KEYSTORE_PASSWORD | sha256sum | cut -d ' ' -f 1)
           if [[ "$cert" != "$EXPECTED_CERT_SHA256" ]]; then
