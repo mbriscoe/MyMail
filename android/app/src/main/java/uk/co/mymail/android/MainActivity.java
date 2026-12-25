@@ -21,6 +21,8 @@ public class MainActivity extends Activity {
     private final ArrayList<Account> accounts=new ArrayList<>();
     private final ArrayList<MailService.Item> messages=new ArrayList<>();
     private final Map<String,String> errors=new LinkedHashMap<>();
+    private final Map<String,Integer> olderUnread=new HashMap<>();
+    private final Map<String,TextView> unreadBadges=new LinkedHashMap<>();
     private Vault vault; private LinearLayout root,content,list,header; private TextView status;
     private String screen="inbox",category="Inbox",accountFilter="",query="";
     private boolean unreadOnly=false;
@@ -92,7 +94,7 @@ public class MainActivity extends Activity {
     void navigation(){
         List<String> options=new ArrayList<>(Arrays.asList(folders));options.add("Local draft");options.add("Accounts");options.add(dark?"Light appearance":"Dark appearance");
         new AlertDialog.Builder(this).setTitle("MyMail").setItems(options.toArray(new String[0]),(d,i)->{
-            if(i<folders.length){category=folders[i];query="";messages.clear();errors.clear();inbox();refresh();}
+            if(i<folders.length){category=folders[i];query="";clearMail();inbox();refresh();}
             else if(i==folders.length)compose(draftAccount,draftTo,draftSubject,draftBody);
             else if(i==folders.length+1)settings();
             else{dark=!dark;getPreferences(0).edit().putBoolean("dark",dark).apply();inbox();}
@@ -108,15 +110,38 @@ public class MainActivity extends Activity {
         rememberMailbox(id);
         inbox();
     }
+    TextView unreadBadge(String id,boolean selected){
+        TextView badge=label("…",13,selected?accent:Color.WHITE,true);
+        badge.setGravity(Gravity.CENTER);
+        badge.setSingleLine(true);
+        badge.setMinWidth(dp(26));badge.setMinHeight(dp(26));
+        pad(badge,6,2,6,2);
+        badge.setBackground(bg(selected?Color.WHITE:accent,18));
+        unreadBadges.put(id,badge);
+        return badge;
+    }
+    LinearLayout mailboxLabel(String id,String name,boolean selected){
+        LinearLayout tab=row();
+        TextView address=label(name,14,selected?Color.WHITE:ink,true);
+        address.setSingleLine(true);
+        address.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        int width=getResources().getDisplayMetrics().widthPixels;
+        address.setMaxWidth(Math.max(dp(100),Math.min(dp(236),width-dp(146))));
+        tab.addView(address);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);
+        lp.setMarginStart(dp(8));
+        tab.addView(unreadBadge(id,selected),lp);
+        return tab;
+    }
     void addMailboxTab(LinearLayout tabs,HorizontalScrollView strip,String id,String name){
         boolean selected=accountFilter.equals(id);
-        TextView tab=action(name,selected?Color.WHITE:ink,()->switchMailbox(id));
+        LinearLayout tab=mailboxLabel(id,name,selected);
+        tab.setMinimumHeight(dp(48));
+        tab.setOnClickListener(v->switchMailbox(id));
+        tab.setFocusable(true);
         tab.setSelected(selected);
-        tab.setSingleLine(true);
-        tab.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        tab.setMaxWidth(Math.max(dp(144),Math.min(dp(300),getResources().getDisplayMetrics().widthPixels-dp(72))));
-        tab.setContentDescription(name);
         tab.setBackground(selected?bg(accent,24):outline(paper,24));
+        pad(tab,14,6,10,6);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);
         if(tabs.getChildCount()>0)lp.setMarginStart(dp(8));
         tabs.addView(tab,lp);
@@ -125,9 +150,11 @@ public class MainActivity extends Activity {
         });
     }
     void showMailboxes(LinearLayout top){
+        unreadBadges.clear();
         if(accounts.isEmpty())return;
         if(accounts.size()==1){
-            fill(top,label(accounts.get(0).email,14,ink,true));
+            Account a=accounts.get(0);
+            fill(top,mailboxLabel(a.id,a.email,false));
         }else{
             HorizontalScrollView strip=new HorizontalScrollView(this);
             strip.setHorizontalScrollBarEnabled(false);
@@ -233,13 +260,55 @@ public class MainActivity extends Activity {
             ()->changeFlag(m,Flags.Flag.SEEN,!m.read));
         return actions;
     }
+    boolean matchesFolderAndSearch(MailService.Item m,String q){
+        if(category.equals("Starred")&&!m.starred)return false;
+        return q.isEmpty()||(m.subject+" "+m.sender+" "+m.address).toLowerCase(Locale.ROOT).contains(q);
+    }
+    Map<String,String> unreadCounts(){
+        String q=query.toLowerCase(Locale.ROOT).trim();
+        Map<String,Integer> loaded=new HashMap<>();
+        for(MailService.Item m:messages){
+            if(!m.read&&matchesFolderAndSearch(m,q))loaded.merge(m.account.id,1,Integer::sum);
+        }
+        Map<String,String> counts=new HashMap<>();
+        long total=0;
+        boolean partial=false,any=false;
+        for(Account a:accounts){
+            Integer older=olderUnread.get(a.id);
+            if(older==null){
+                counts.put(a.id,"—");
+                partial=true;
+                continue;
+            }
+            any=true;
+            if(!q.isEmpty())older=0;
+            int count=loaded.getOrDefault(a.id,0)+Math.max(0,older);
+            counts.put(a.id,count+(older<0?"+":""));
+            partial|=older<0;
+            total+=count;
+        }
+        counts.put("",any?total+(partial?"+":""):"—");
+        return counts;
+    }
+    void updateUnreadBadges(){
+        Map<String,String> counts=unreadCounts();
+        for(Map.Entry<String,TextView> entry:unreadBadges.entrySet()){
+            String count=counts.get(entry.getKey());
+            TextView badge=entry.getValue();
+            badge.setText(count);
+            String description=count.equals("—")?"Unread count unavailable"
+                :count.endsWith("+")?"At least "+count.substring(0,count.length()-1)+" unread"
+                :count+" unread";
+            badge.setContentDescription(description);
+            ((View)badge.getParent()).setTooltipText(description);
+        }
+    }
     List<MailService.Item> visibleMessages(){
         List<MailService.Item> items=new ArrayList<>();String q=query.toLowerCase(Locale.ROOT).trim();
         for(MailService.Item m:messages){
             if(!accountFilter.isEmpty()&&!m.account.id.equals(accountFilter))continue;
             if(unreadOnly&&m.read)continue;
-            if(category.equals("Starred")&&!m.starred)continue;
-            if(!q.isEmpty()&&!(m.subject+" "+m.sender+" "+m.address).toLowerCase(Locale.ROOT).contains(q))continue;
+            if(!matchesFolderAndSearch(m,q))continue;
             items.add(m);
         }
         items.sort((a,b)->a.important==b.important
@@ -248,19 +317,19 @@ public class MainActivity extends Activity {
     }
     void renderList(){
         if(!screen.equals("inbox")||list==null)return;list.removeAllViews();
+        updateUnreadBadges();
         List<MailService.Item> items=visibleMessages();
         List<String> issues=new ArrayList<>();
         for(Account a:accounts)if((accountFilter.isEmpty()||accountFilter.equals(a.id))&&errors.containsKey(a.id))
             issues.add(errors.get(a.id));
         long unread=items.stream().filter(m->!m.read).count();
-        String count=unreadOnly?unread+(unread==1?" unread message":" unread messages")
-            :items.size()+(items.size()==1?" message":" messages")+" · "+unread+" unread";
+        String count=unreadOnly?unread+" unread loaded":items.size()+" loaded · "+unread+" unread";
         status.setText(count+(issues.isEmpty()?"":" · Sync issue"));
         if(!issues.isEmpty()){TextView t=action("View sync issues",accent,()->alert("Sync issues",String.join("\n",issues)));fill(list,t);}
         if(accounts.isEmpty()||items.isEmpty()){
             LinearLayout empty=column();empty.setGravity(Gravity.CENTER);pad(empty,24,55,24,24);
             TextView icon=label("✉",46,muted,false);empty.addView(icon);gap(empty,12);
-            String title=accounts.isEmpty()?"Connect your first account":unreadOnly?"No unread messages to show":"No messages to display";
+            String title=accounts.isEmpty()?"Connect your first account":unreadOnly?"No unread messages loaded":"No messages to display";
             TextView heading=label(title,20,ink,true);heading.setGravity(Gravity.CENTER);fill(empty,heading);gap(empty,8);
             String help=accounts.isEmpty()?"Add an IMAP / SMTP account to start reading mail."
                 :unreadOnly?"Tap Unread only again to include read messages.":"Refresh your mailbox or change the search.";
@@ -289,17 +358,34 @@ public class MainActivity extends Activity {
         task(target.equals("Trash")?"Moving to Trash…":"Archiving…",()->{MailService.move(m,target);return true;},
             result->{messages.remove(m);renderList();toast(target.equals("Trash")?"Moved to Trash":"Archived");},null);
     }
+    void clearMail(){
+        messages.clear();errors.clear();olderUnread.clear();
+    }
+    static final class RefreshResult {
+        final List<MailService.Item> messages=new ArrayList<>();
+        final Map<String,String> errors=new LinkedHashMap<>();
+        final Map<String,Integer> olderUnread=new HashMap<>();
+    }
     void refresh(){
         if(accounts.isEmpty()){renderList();return;}final ArrayList<Account> snapshot=new ArrayList<>(accounts);final String folder=category;
-        task("Refreshing "+folder+"…",()->{ArrayList<MailService.Item> found=new ArrayList<>();Map<String,String> failures=new LinkedHashMap<>();
+        task("Refreshing "+folder+"…",()->{
+            RefreshResult result=new RefreshResult();
             for(Account a:snapshot)try{
-                List<MailService.Item> mail=MailService.list(a,folder);
+                MailService.FolderPage page=MailService.list(a,folder);
                 SharedPreferences importance=importanceFor(a);
-                for(MailService.Item m:mail)m.important=importance.getBoolean(m.importanceKey,false);
-                found.addAll(mail);
-            }catch(Exception e){failures.put(a.id,a.email+" — "+safeError(e));}
-            return new Object[]{found,failures};
-        },result->{if(!category.equals(folder))return;messages.clear();messages.addAll((List<MailService.Item>)result[0]);errors.clear();errors.putAll((Map<String,String>)result[1]);renderList();},null);
+                for(MailService.Item m:page.items)m.important=importance.getBoolean(m.importanceKey,false);
+                result.messages.addAll(page.items);
+                result.olderUnread.put(a.id,page.olderUnread);
+            }catch(Exception e){result.errors.put(a.id,a.email+" — "+safeError(e));}
+            return result;
+        },result->{
+            if(!category.equals(folder))return;
+            clearMail();
+            messages.addAll(result.messages);
+            errors.putAll(result.errors);
+            olderUnread.putAll(result.olderUnread);
+            renderList();
+        },null);
     }
     void changeFlag(MailService.Item m,Flags.Flag f,boolean value){
         task("Updating message…",()->{MailService.flag(m,f,value);return true;},r->{if(f==Flags.Flag.FLAGGED)m.starred=value;else m.read=value;renderList();},null);
@@ -332,13 +418,13 @@ public class MainActivity extends Activity {
         for(Account a:accounts){LinearLayout item=row();pad(item,10,9,5,9);item.setBackground(bg(soft,10));LinearLayout descr=column();fill(descr,label(a.email,15,ink,true));fill(descr,label(a.imap,12,muted,false));weight(item,descr);item.addView(action("Remove",accent,()->remove(a)));fill(panel,item);gap(panel,8);}
         if(accounts.isEmpty())fill(panel,label("No accounts connected.",15,muted,false));gap(panel,15);fill(panel,primary("Add IMAP / SMTP account",this::addAccount));gap(panel,20);
         fill(panel,label("Appearance",18,ink,true));Switch sw=new Switch(this);sw.setText("Dark mode");sw.setTextColor(ink);sw.setChecked(dark);sw.setOnCheckedChangeListener((v,c)->{dark=c;getPreferences(0).edit().putBoolean("dark",c).apply();settings();});fill(panel,sw);gap(panel,20);
-        fill(panel,label("MyMail Android 0.1.5",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
+        fill(panel,label("MyMail Android 0.1.6",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
     }
     void saveAccounts()throws Exception{JSONArray arr=new JSONArray();for(Account a:accounts)arr.put(a.json());vault.put("accounts",arr.toString());}
     void remove(Account a){if(storageFailed)return;new AlertDialog.Builder(this).setTitle("Remove "+a.email+"?").setMessage("This removes the account and saved credentials from this phone, not your server mailbox.").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,i)->{
         int index=accounts.indexOf(a);accounts.remove(a);try{saveAccounts();}catch(Exception e){accounts.add(index,a);alert("Could not remove account","Encrypted storage could not be updated.");return;}
         importanceFor(a).edit().clear().apply();
-        messages.removeIf(m->m.account.id.equals(a.id));errors.remove(a.id);
+        messages.removeIf(m->m.account.id.equals(a.id));errors.remove(a.id);olderUnread.remove(a.id);
         if(accountFilter.equals(a.id))rememberMailbox(accounts.isEmpty()?"":accounts.get(0).id);
         settings();
     }).show();}
@@ -363,7 +449,7 @@ public class MainActivity extends Activity {
         fill(content,scroll(form));footer("Verify & connect",()->{
             try{Account a=new Account(email.getText().toString(),pass.getText().toString(),imap.getText().toString(),smtp.getText().toString(),Integer.parseInt(port.getText().toString()));
                 if(accounts.stream().anyMatch(x->x.email.equalsIgnoreCase(a.email)))throw new IllegalArgumentException("This email is already connected.");
-                task("Verifying IMAP and SMTP…",()->{MailService.verify(a);return a;},verified->{accounts.add(verified);try{saveAccounts();}catch(Exception e){accounts.remove(verified);alert("Account not saved","Encrypted storage could not be updated.");return;}category="Inbox";query="";messages.clear();errors.clear();rememberMailbox(verified.id);inbox();refresh();},null);
+                task("Verifying IMAP and SMTP…",()->{MailService.verify(a);return a;},verified->{accounts.add(verified);try{saveAccounts();}catch(Exception e){accounts.remove(verified);alert("Account not saved","Encrypted storage could not be updated.");return;}category="Inbox";query="";clearMail();rememberMailbox(verified.id);inbox();refresh();},null);
             }catch(IllegalArgumentException e){alert("Check account details",e.getMessage());}
         });
     }

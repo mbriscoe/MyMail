@@ -57,11 +57,30 @@ final class MailService {
         for(String n: new String[]{category,category.equals("Sent")?"Sent Items":category.equals("Trash")?"Deleted Items":category}) if(store.getFolder(n).exists())return n;
         throw new MessagingException(category+" folder was not advertised by this account");
     }
-    static List<Item> list(Account a,String category) throws Exception {
+    static final class FolderPage {
+        final List<Item> items;
+        // Keep only the unread remainder so changes to loaded rows are counted once.
+        // A negative remainder means that the server total was unavailable.
+        final int olderUnread;
+        FolderPage(List<Item> items,int serverUnread,boolean hasOlder){
+            this.items=items;
+            int loadedUnread=0;
+            for(Item m:items)if(!m.read)loadedUnread++;
+            olderUnread=!hasOlder?0:serverUnread<loadedUnread?-1:serverUnread-loadedUnread;
+        }
+    }
+    static FolderPage list(Account a,String category) throws Exception {
         Store s=connect(a); IMAPFolder f=null;
         try{
-            f=(IMAPFolder)s.getFolder(folder(s,category)); f.open(Folder.READ_ONLY);
-            int n=f.getMessageCount(); List<Item> out=new ArrayList<>();if(n==0)return out;
+            f=(IMAPFolder)s.getFolder(folder(s,category));
+            int serverUnread=-1;
+            if(!category.equals("Starred")){
+                // Request IMAP STATUS before opening the folder. No older bodies are needed.
+                try{serverUnread=f.getUnreadMessageCount();}catch(MessagingException ignored){}
+            }
+            f.open(Folder.READ_ONLY);
+            int n=f.getMessageCount(); List<Item> out=new ArrayList<>();
+            if(n==0)return new FolderPage(out,0,false);
             Message[] ms=f.getMessages(Math.max(1,n-59),n);
             FetchProfile fp=new FetchProfile();fp.add(FetchProfile.Item.ENVELOPE);fp.add(FetchProfile.Item.FLAGS);fp.add(UIDFolder.FetchProfileItem.UID);f.fetch(ms,fp);
             for(Message m:ms){
@@ -72,7 +91,8 @@ final class MailService {
                 InternetAddress sender=addresses!=null&&addresses.length>0&&addresses[0] instanceof InternetAddress?(InternetAddress)addresses[0]:null;
                 x.address=sender==null?"":sender.getAddress();x.sender=sender==null?"Unknown sender":sender.getPersonal()==null?x.address:sender.getPersonal();
                 x.subject=m.getSubject()==null?"(No subject)":m.getSubject();Date d=m.getSentDate();x.date=d==null?0:d.getTime();out.add(x);
-            }return out;
+            }
+            return new FolderPage(out,serverUnread,!category.equals("Starred")&&n>ms.length);
         }finally{if(f!=null&&f.isOpen())f.close(false);s.close();}
     }
     interface Operation<T>{T apply(IMAPFolder f,Message m)throws Exception;}
