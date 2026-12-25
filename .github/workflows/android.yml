@@ -26,9 +26,38 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build APK
+      - name: Build and verify permanently signed APK
         working-directory: android
-        run: gradle :app:assembleDebug --no-daemon
+        shell: bash
+        env:
+          MYMAIL_SIGNING_BUNDLE: ${{ secrets.MYMAIL_ANDROID_SIGNING }}
+          EXPECTED_CERT_SHA256: '3a73a6c8a7fcd85d837907688abab4db89b09afc9a99e8908f28a611f167eb3d'
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "${MYMAIL_SIGNING_BUNDLE:-}" || "$MYMAIL_SIGNING_BUNDLE" != *:* ]]; then
+            echo "::error::Permanent signing secret MYMAIL_ANDROID_SIGNING is missing. Refusing to create an incompatible APK."
+            exit 1
+          fi
+          export MYMAIL_KEYSTORE_PATH="$RUNNER_TEMP/mymail-signing.p12"
+          export MYMAIL_KEYSTORE_PASSWORD="${MYMAIL_SIGNING_BUNDLE%%:*}"
+          echo "::add-mask::$MYMAIL_KEYSTORE_PASSWORD"
+          trap 'rm -f "$MYMAIL_KEYSTORE_PATH"' EXIT
+          printf '%s' "${MYMAIL_SIGNING_BUNDLE#*:}" | base64 --decode > "$MYMAIL_KEYSTORE_PATH"
+          unset MYMAIL_SIGNING_BUNDLE
+          cert=$(keytool -exportcert -alias mymail -storetype PKCS12 -keystore "$MYMAIL_KEYSTORE_PATH" -storepass:env MYMAIL_KEYSTORE_PASSWORD | sha256sum | cut -d ' ' -f 1)
+          if [[ "$cert" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "::error::Signing certificate does not match the permanently pinned certificate."
+            exit 1
+          fi
+          gradle :app:assembleDebug --no-daemon
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          actual=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          if [[ "$actual" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "::error::APK signing certificate verification failed."
+            exit 1
+          fi
+          echo "APK signature verified against the permanent signing certificate."
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

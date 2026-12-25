@@ -1,4 +1,4 @@
-# MyMail for Android — development preview 0.1.1
+# MyMail for Android — development preview 0.1.2
 
 A separate, standalone native Android adaptation of Mark's MyMail Windows desktop project (https://github.com/mbriscoe/MyMail), reviewed at commit 73e8e7db5971cdcfc49a431eed6c72c2ac9f7f3e. This version uses the original icon and navy/blue palette. No desktop project files have been changed. The application communicates directly with mail providers rather than exposing the original desktop's local single-user server.
 
@@ -29,6 +29,10 @@ The APK should be generated at `app/build/outputs/apk/debug/app-debug.apk`. The 
 
 The build workflow is stored at the repository root, in .github/workflows/android.yml. It targets the android-preview branch, runs in the android/ directory, and uploads the APK as a GitHub Actions artifact when compilation succeeds.
 
+## Permanent signing (0.1.2 onward)
+
+Set the repository Actions secret `MYMAIL_ANDROID_SIGNING` to the private signing bundle supplied to the repository owner (format: password, colon, base64 PKCS12 keystore). Never publish the bundle, key, or password. The workflow refuses to produce an APK without the secret, validates the supplied certificate against the pinned SHA-256 fingerprint `3a73a6c8a7fcd85d837907688abab4db89b09afc9a99e8908f28a611f167eb3d`, and verifies the completed APK signature before upload. It deletes the temporary keystore after the build. Keep a secure offline backup of the signing bundle; do not rotate it for normal updates. Increase versionCode for each new release. Locally built debug APKs without the signing environment variables will use a different key and cannot update the permanently signed build.
+
 ## Connect mail
 
 Open Accounts → Add IMAP / SMTP account and enter your provider's mail host names and password or provider-supported app password. Gmail preset supplies host names only, not Google's OAuth service. For Gmail, use a provider-supported app password if available; accounts requiring OAuth cannot yet connect. Do not enter credentials into source code or share them with the developer. A test mailbox is recommended before using a primary mailbox.
@@ -37,7 +41,7 @@ Sent-folder copy is attempted after SMTP accepts the message. A failed copy is r
 
 ## Status and limitations
 
-This is a development preview. The 0.1.0 APK previously compiled and passed Android lint on GitHub Actions. The 0.1.1 workflow builds and checks the new changes. Device UI behaviour and live IMAP/SMTP still require testing. No real mail account was connected or changed. Debug builds made by separate hosted runners may use different signing keys; if Android rejects an upgrade, uninstalling the older preview will remove its local account settings and draft.
+This is a development preview. The 0.1.0 APK previously compiled and passed Android lint on GitHub Actions. The 0.1.1 workflow builds and checks the new changes. Device UI behaviour and live IMAP/SMTP still require testing. No real mail account was connected or changed. The permanently signed 0.1.2 build requires one final reinstall if upgrading from 0.1.0 or 0.1.1. This clears local account settings and drafts. Subsequent APKs built with the pinned permanent certificate and increasing version codes can update in place.
 
 Remaining desktop parity: Gmail OAuth, Google Calendar, contacts, reminders, tasks, labels, favourites, snoozing, full-mailbox search/pagination, attachments, rich-text compose, HTML formatting and signatures, offline mail storage, background sync and notifications. The current mail list is memory-only. Compose content must be manually saved as a draft before Android terminates the process. The app is not intended as a production-ready email client.
 

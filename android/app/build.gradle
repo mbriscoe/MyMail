@@ -6,8 +6,21 @@ android {
         applicationId 'uk.co.mymail.android'
         minSdk 26
         targetSdk 35
-        versionCode 2
-        versionName '0.1.1'
+        versionCode 3
+        versionName '0.1.2'
+    }
+    // CI supplies the permanent key through private environment variables.
+    // Local developer builds without these variables keep Android's regular debug key.
+    if (System.getenv('MYMAIL_KEYSTORE_PATH')) {
+        signingConfigs {
+            debug {
+                storeFile file(System.getenv('MYMAIL_KEYSTORE_PATH'))
+                storeType 'PKCS12'
+                storePassword System.getenv('MYMAIL_KEYSTORE_PASSWORD')
+                keyAlias 'mymail'
+                keyPassword System.getenv('MYMAIL_KEYSTORE_PASSWORD')
+            }
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
