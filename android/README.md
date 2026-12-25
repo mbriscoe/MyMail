@@ -1,14 +1,22 @@
-# MyMail for Android — development preview 0.1.10
+# MyMail for Android — development preview 0.1.11
 
 A separate, standalone native Android adaptation of Mark's MyMail Windows desktop project (https://github.com/mbriscoe/MyMail), reviewed at commit 73e8e7db5971cdcfc49a431eed6c72c2ac9f7f3e. This version uses the original icon and navy/blue palette. No desktop project files have been changed. The application communicates directly with mail providers rather than exposing the original desktop's local single-user server.
 
-## Reader and sync changes in 0.1.10
+## Background downloads
+
+**Accounts → Preload messages** is enabled by default. After each refresh MyMail fetches the current folder in small read-only batches, starting with important and recent mail. Each account can preload up to 60 messages and 8 MiB per refresh. Refresh can use mobile data. Messages larger than 1 MiB or with an unknown size are fetched on demand. External images only load when you open the message, subject to your image setting.
+
+When MyMail is closed, Android can also check the newest 12 inbox messages per account on an unmetered network, with a 3 MiB limit per account. MyMail requests a check about every 30 minutes while the battery is not low. Android decides when to run it. Opening MyMail after a reboot restarts scheduling. The inbox list itself still refreshes from the mail server.
+
+Downloaded bodies are cached in memory (16 MiB) and in encrypted app cache files (up to 48 MiB and 240 entries). The files are bound to the account, folder, UID validity and UID. Copies older than seven days are ignored and pruned on writes. Turning preloading off or removing an account clears the cache. Preloading never changes read status. Tapping an uncached message starts a normal fetch without waiting for the background queue.
+
+## Reader and sync
 
 The reader serves the prepared email from memory. A failed page falls back to the text alternative. Choose **Message actions → Show plain text** to switch manually. Missing pictures do not prevent the rest of the email from opening.
 
 The inbox updates immediately when you star, change read status, archive or move to Trash. Changes sync in order for each account. Failed changes revert in the list, with a prompt to refresh if the server outcome is uncertain. Pending changes require a connection and are not saved as an offline queue.
 
-Accounts refresh independently. MyMail reuses active mail connections for up to 60 seconds of idle time. The app keeps up to 8 MiB of opened message bodies in memory for quicker reopening. Remote images still follow the image privacy setting.
+Accounts refresh independently. MyMail reuses active mail connections for up to 60 seconds of idle time. The app keeps recently opened messages in memory for quicker reopening. Remote images still follow the image privacy setting.
 
 ## Updates from GitHub
 
@@ -16,7 +24,7 @@ Install this preview over the existing signed app. Under **☰ → App updates**
 
 The updater checks while the inbox is in the foreground, on launch, on return after at least a minute since the last check, and about every 15 minutes while open. Choose **Check for updates now** for an immediate check. **Later** defers automatic offers for the same build for a day. You can disable automatic downloads without disconnecting.
 
-The updater retrieves the latest successful push or manual Android workflow build from the android-preview branch. It checks the archive checksum, the single expected APK, package ID, pinned signing certificate and version. A new version opens an installation prompt. On first use Android may ask you to allow installs from MyMail. Approve the Android update screen to finish. There is no background service or unattended installation.
+The updater retrieves the latest successful push or manual Android workflow build from the android-preview branch. It checks the archive checksum, the single expected APK, package ID, pinned signing certificate and version. A new version opens an installation prompt. On first use Android may ask you to allow installs from MyMail. Approve the Android update screen to finish. Update checks run in the foreground. Android prompts before installation.
 
 ## Choosing a mailbox
 
@@ -87,7 +95,7 @@ Sent-folder copy is attempted after SMTP accepts the message. A failed copy is r
 
 This is a development preview. The 0.1.0 APK previously compiled and passed Android lint on GitHub Actions. The 0.1.1 workflow builds and checks the new changes. Device UI behaviour and live IMAP/SMTP still require testing. No real mail account was connected or changed. The permanently signed 0.1.2 build requires one final reinstall if upgrading from 0.1.0 or 0.1.1. This clears local account settings and drafts. Subsequent APKs built with the pinned permanent certificate and increasing version codes can update in place.
 
-Remaining desktop parity: Gmail OAuth, Google Calendar, contacts, reminders, tasks, labels, favourites, snoozing, full-mailbox search/pagination, attachments, rich-text editing and signatures, offline mail storage, background sync and notifications. The current mail list is memory-only. Compose content must be manually saved as a draft before Android terminates the process. The app is not intended as a production-ready email client.
+Remaining desktop parity: Gmail OAuth, Google Calendar, contacts, reminders, tasks, labels, favourites, snoozing, full-mailbox search/pagination, attachments, rich-text editing and signatures, full offline mailbox access and notifications. The current mail list is memory-only. Compose content must be manually saved as a draft before Android terminates the process. The app is not intended as a production-ready email client.
 
 Next phase: build and install a debug APK; verify all core flows using a test account; add Gmail OAuth (no embedded client secret), calendar/contacts, attachments and background sync, and then perform a dependency and privacy review before production release.
 

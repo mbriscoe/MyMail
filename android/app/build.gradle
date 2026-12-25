@@ -6,8 +6,8 @@ android {
         applicationId 'uk.co.mymail.android'
         minSdk 26
         targetSdk 35
-        versionCode 11
-        versionName '0.1.10'
+        versionCode 12
+        versionName '0.1.11'
     }
     // CI supplies the permanent key through private environment variables.
     // Local developer builds without these variables keep Android's regular debug key.

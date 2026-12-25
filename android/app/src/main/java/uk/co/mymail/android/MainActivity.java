@@ -28,9 +28,15 @@ public class MainActivity extends Activity {
     private final Map<String,MailboxWorker> workers=new HashMap<>();
     private final Map<MailService.Item,View> rows=new IdentityHashMap<>();
     private int mailEpoch;
-    private final android.util.LruCache<MailService.Item,MailBody> bodies=
-        new android.util.LruCache<MailService.Item,MailBody>(8*MailBody.MB){
-            @Override protected int sizeOf(MailService.Item key,MailBody body){
+    private final ExecutorService preloads=Executors.newFixedThreadPool(2);
+    private final Map<String,java.util.concurrent.atomic.AtomicBoolean> preloadRuns=new HashMap<>();
+    private MessageCache disk;
+    private boolean preloadEnabled;
+    private long stoppedAt;
+    private MailService.Item opening;
+    private final android.util.LruCache<String,MailBody> bodies=
+        new android.util.LruCache<String,MailBody>(16*MailBody.MB){
+            @Override protected int sizeOf(String key,MailBody body){
                 return (int)Math.min(Integer.MAX_VALUE,body.cacheBytes()+4096);
             }
         };
@@ -51,6 +57,8 @@ public class MainActivity extends Activity {
     interface Work<T>{T run()throws Exception;}
     interface Done<T>{void done(T result);}
     @Override public void onCreate(Bundle b){super.onCreate(b);vault=new Vault(this);updates=new AppUpdates(this,vault);
+        disk=new MessageCache(getApplicationContext());
+        preloadEnabled=InboxPreloadJob.enabled(this);
         unreadOnly=b!=null&&b.getBoolean("unreadOnly");
         downloadImages=getPreferences(MODE_PRIVATE).getBoolean("downloadImages",true);
         dark=getPreferences(0).getBoolean("dark",false);
@@ -63,6 +71,7 @@ public class MainActivity extends Activity {
             accountFilter=last.isEmpty()||accounts.stream().anyMatch(a->a.id.equals(last))
                 ? last : accounts.get(0).id;
         }
+        if(!storageFailed)InboxPreloadJob.configure(this,preloadEnabled);
         inbox();if(storageFailed)alert("Encrypted storage unavailable","Existing data could not be decrypted. Do not add or remove accounts until the storage problem is resolved.");else if(!accounts.isEmpty())refresh();
     }
     @Override protected void onSaveInstanceState(Bundle state){
@@ -70,13 +79,19 @@ public class MainActivity extends Activity {
         state.putBoolean("unreadOnly",unreadOnly);
     }
     boolean canPresentUpdate(){return !loading&&screen.equals("inbox")&&!isFinishing();}
+    @Override protected void onStart(){
+        super.onStart();InboxPreloadJob.foreground=true;
+        if(stoppedAt>0&&SystemClock.elapsedRealtime()-stoppedAt>5*60_000L&&screen.equals("inbox"))refresh();
+    }
     @Override protected void onResume(){super.onResume();updates.resume();}
     @Override protected void onPause(){updates.pause();if(showPassword!=null)showPassword.setChecked(false);super.onPause();}
     @Override protected void onStop(){
+        stoppedAt=SystemClock.elapsedRealtime();InboxPreloadJob.foreground=false;
         for(MailboxWorker worker:workers.values())worker.release();
         super.onStop();
     }
     @Override public void onDestroy(){
+        cancelPreloads();preloads.shutdownNow();
         for(MailboxWorker worker:workers.values())worker.close();
         workers.clear();bodies.evictAll();updates.destroy();closeReader();executor.shutdownNow();super.onDestroy();
     }
@@ -95,7 +110,7 @@ public class MainActivity extends Activity {
     TextView primary(String s,Runnable run){TextView t=action(s,Color.WHITE,run);t.setBackground(bg(accent,12));return t;}
     void separator(LinearLayout l){View v=new View(this);v.setBackgroundColor(line);l.addView(v,new LinearLayout.LayoutParams(-1,dp(1)));}
     ScrollView scroll(LinearLayout child){ScrollView s=new ScrollView(this);s.setFillViewport(true);s.addView(child);return s;}
-    void base(String name,String title,boolean back){rows.clear();closeReader();if(showPassword!=null){showPassword.setChecked(false);showPassword=null;}screen=name;generation++;colors();root=column();root.setBackgroundColor(paper);
+    void base(String name,String title,boolean back){opening=null;rows.clear();closeReader();if(showPassword!=null){showPassword.setChecked(false);showPassword=null;}screen=name;generation++;colors();root=column();root.setBackgroundColor(paper);
         if(Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());v.setPadding(i.left,i.top,i.right,i.bottom);return insets;});
         getWindow().setStatusBarColor(navy);getWindow().setNavigationBarColor(navy);
         setContentView(root);root.requestApplyInsets();
@@ -460,7 +475,7 @@ public class MainActivity extends Activity {
         MailboxWorker worker=worker(m.account);
         int epoch=mailEpoch;
         worker.revision++;
-        rows.remove(m);bodies.remove(m);
+        rows.remove(m);bodies.remove(MessageCache.identity(m));
         if(screen.equals("reader"))inbox();else renderList();
         worker.submit(()->worker.move(m,target),(ok,error)->{
             if(!active(worker,m.account)||error==null)return;
@@ -469,8 +484,8 @@ public class MainActivity extends Activity {
         });
     }
     void clearMail(){
-        mailEpoch++;
-        messages.clear();errors.clear();olderUnread.clear();rows.clear();bodies.evictAll();
+        cancelPreloads();mailEpoch++;
+        messages.clear();errors.clear();olderUnread.clear();rows.clear();
     }
     void refresh(){
         if(accounts.isEmpty()){renderList();return;}
@@ -490,12 +505,13 @@ public class MainActivity extends Activity {
                         errors.remove(a.id);
                         messages.removeIf(m->{
                             if(!m.account.id.equals(a.id))return false;
-                            rows.remove(m);bodies.remove(m);return true;
+                            rows.remove(m);return true;
                         });
                         SharedPreferences important=importanceFor(a);
                         for(MailService.Item m:page.items)m.important=important.getBoolean(m.importanceKey,false);
                         messages.addAll(page.items);
                         olderUnread.put(a.id,page.olderUnread);
+                        startPreload(a,page.items);
                     }
                 }
                 renderList();
@@ -522,21 +538,60 @@ public class MainActivity extends Activity {
             }
         });
     }
+    private void cancelPreloads(){
+        for(java.util.concurrent.atomic.AtomicBoolean run:preloadRuns.values())run.set(false);
+        preloadRuns.clear();
+    }
+    private void rememberBody(MailService.Item item,MailBody body){
+        if(body.cacheBytes()<8*MailBody.MB-4096)bodies.put(MessageCache.identity(item),body);
+    }
+    private void startPreload(Account a,List<MailService.Item> items){
+        if(!preloadEnabled)return;
+        java.util.concurrent.atomic.AtomicBoolean live=new java.util.concurrent.atomic.AtomicBoolean(true);
+        java.util.concurrent.atomic.AtomicBoolean old=preloadRuns.put(a.id,live);
+        if(old!=null)old.set(false);
+        long stamp=MessageCache.generation();
+        List<MailService.Item> plan=MailPreloader.plan(items,60,8*MailBody.MB);
+        plan.removeIf(item->bodies.get(MessageCache.identity(item))!=null);
+        if(plan.isEmpty())return;
+        preloads.execute(()->MailPreloader.warm(disk,plan,null,
+            ()->live.get()&&stamp==MessageCache.generation(),(item,body)->runOnUiThread(()->{
+                if(!live.get()||stamp!=MessageCache.generation()||!messages.contains(item))return;
+                rememberBody(item,body);
+                if(opening==item)showBody(item,body);
+            }),stamp));
+    }
     void openMessage(MailService.Item m){
         if(!messages.contains(m))return;
         MailboxWorker w=worker(m.account);w.revision++;
-        MailBody cached=bodies.get(m);
+        MailBody cached=bodies.get(MessageCache.identity(m));
         if(cached!=null){showBody(m,cached);return;}
         base("opening","Message",true);
+        opening=m;
         int request=generation;
         LinearLayout panel=column();pad(panel,16,16,16,16);
         fill(panel,label(m.subject,20,ink,true));gap(panel,8);
         fill(panel,label(m.sender,15,ink,true));fill(panel,label(m.address,13,muted,false));
         gap(panel,18);fill(panel,new ProgressBar(this));fill(content,panel);
+        if(!preloadEnabled){fetchBody(m,w,request);return;}
+        executor.execute(()->{
+            MailBody saved=disk.read(m);
+            runOnUiThread(()->{
+                if(!active(w,m.account)||request!=generation)return;
+                if(saved==null){fetchBody(m,w,request);return;}
+                rememberBody(m,saved);showBody(m,saved);
+            });
+        });
+    }
+    private void fetchBody(MailService.Item m,MailboxWorker w,int request){
         w.submit(()->w.body(m),(body,error)->{
             if(!active(w,m.account)||request!=generation)return;
             if(error!=null){inbox();alert("Could not open message",safeError(error));return;}
-            if(body.cacheBytes()<8*MailBody.MB-4096)bodies.put(m,body);
+            rememberBody(m,body);
+            if(preloadEnabled){
+                long stamp=MessageCache.generation();
+                executor.execute(()->disk.save(m,body,stamp));
+            }
             showBody(m,body);
         });
     }
@@ -613,6 +668,26 @@ public class MainActivity extends Activity {
         for(Account a:accounts){LinearLayout item=row();pad(item,10,9,5,9);item.setBackground(bg(soft,10));LinearLayout descr=column();fill(descr,label(a.email,15,ink,true));fill(descr,label(a.imap,12,muted,false));weight(item,descr);item.addView(action("Remove",accent,()->remove(a)));fill(panel,item);gap(panel,8);}
         if(accounts.isEmpty())fill(panel,label("No accounts connected.",15,muted,false));gap(panel,15);fill(panel,primary("Add IMAP / SMTP account",this::addAccount));gap(panel,20);
         fill(panel,label("Appearance",18,ink,true));Switch sw=new Switch(this);sw.setText("Dark mode");sw.setTextColor(ink);sw.setChecked(dark);sw.setOnCheckedChangeListener((v,c)->{dark=c;getPreferences(0).edit().putBoolean("dark",c).apply();settings();});fill(panel,sw);gap(panel,20);
+        fill(panel,label("Background downloads",18,ink,true));
+        Switch preload=new Switch(this);
+        preload.setText("Preload messages");preload.setTextColor(ink);
+        preload.setMinHeight(dp(48));preload.setChecked(preloadEnabled);
+        preload.setOnCheckedChangeListener((button,enabled)->{
+            preloadEnabled=enabled;
+            InboxPreloadJob.configure(this,enabled);
+            if(!enabled){
+                cancelPreloads();bodies.evictAll();disk.clear();
+            }else{
+                for(Account account:accounts){
+                    List<MailService.Item> current=new ArrayList<>();
+                    for(MailService.Item item:messages)if(item.account.id.equals(account.id))current.add(item);
+                    startPreload(account,current);
+                }
+            }
+        });
+        fill(panel,preload);
+        fill(panel,label("Download recent mail during refresh and periodically on unmetered networks. Large messages load on tap. Turn off to clear preloaded mail.",13,muted,false));
+        gap(panel,20);
         fill(panel,label("Message images",18,ink,true));
         Switch images=new Switch(this);
         images.setText("Download remote images");images.setChecked(downloadImages);images.setTextColor(ink);
@@ -624,14 +699,14 @@ public class MainActivity extends Activity {
         fill(panel,images);
         fill(panel,label("Images load when you open mail. Remote images can tell senders you opened a message. Turn this off to load them individually.",13,muted,false));
         gap(panel,20);
-        fill(panel,label("MyMail Android 0.1.10",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
+        fill(panel,label("MyMail Android 0.1.11",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
     }
     void saveAccounts()throws Exception{JSONArray arr=new JSONArray();for(Account a:accounts)arr.put(a.json());vault.put("accounts",arr.toString());}
     void remove(Account a){if(storageFailed)return;new AlertDialog.Builder(this).setTitle("Remove "+a.email+"?").setMessage("This removes the account and saved credentials from this phone, not your server mailbox.").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,i)->{
         int index=accounts.indexOf(a);accounts.remove(a);try{saveAccounts();}catch(Exception e){accounts.add(index,a);alert("Could not remove account","Encrypted storage could not be updated.");return;}
         MailboxWorker removed=workers.remove(a.id);
         if(removed!=null)removed.close();
-        bodies.evictAll();
+        cancelPreloads();bodies.evictAll();disk.clear();
         importanceFor(a).edit().clear().apply();
         messages.removeIf(m->m.account.id.equals(a.id));errors.remove(a.id);olderUnread.remove(a.id);
         if(accountFilter.equals(a.id))rememberMailbox(accounts.isEmpty()?"":accounts.get(0).id);

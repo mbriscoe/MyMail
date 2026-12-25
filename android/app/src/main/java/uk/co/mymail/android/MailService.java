@@ -8,6 +8,7 @@ import com.sun.mail.imap.IMAPFolder;
 final class MailService {
     static final class Item {
         Account account; String folder, sender, address, subject, preview=""; long uid, validity, date; boolean read, starred;
+        int size=-1;
         String importanceKey;
         boolean important;
         final PendingFlag seenChanges=new PendingFlag(),starChanges=new PendingFlag();
@@ -86,10 +87,11 @@ final class MailService {
             int n=f.getMessageCount(); List<Item> out=new ArrayList<>();
             if(n==0)return new FolderPage(out,0,false);
             Message[] ms=f.getMessages(Math.max(1,n-59),n);
-            FetchProfile fp=new FetchProfile();fp.add(FetchProfile.Item.ENVELOPE);fp.add(FetchProfile.Item.FLAGS);fp.add(UIDFolder.FetchProfileItem.UID);f.fetch(ms,fp);
+            FetchProfile fp=new FetchProfile();fp.add(FetchProfile.Item.ENVELOPE);fp.add(FetchProfile.Item.SIZE);fp.add(FetchProfile.Item.FLAGS);fp.add(UIDFolder.FetchProfileItem.UID);f.fetch(ms,fp);
             for(Message m:ms){
                 Item x=new Item();x.account=a;x.folder=f.getFullName();x.uid=f.getUID(m);x.validity=f.getUIDValidity();x.read=m.isSet(Flags.Flag.SEEN);x.starred=m.isSet(Flags.Flag.FLAGGED);
                 if(category.equals("Starred")&&!x.starred)continue;
+                x.size=m.getSize();
                 x.importanceKey=importanceKey(x,m);
                 Address[] from=m.getFrom();Address[] addresses=category.equals("Sent")?m.getRecipients(Message.RecipientType.TO):from;
                 InternetAddress sender=addresses!=null&&addresses.length>0&&addresses[0] instanceof InternetAddress?(InternetAddress)addresses[0]:null;
