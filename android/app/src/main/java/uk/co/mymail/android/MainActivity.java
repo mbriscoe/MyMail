@@ -23,6 +23,7 @@ public class MainActivity extends Activity {
     private final Map<String,String> errors=new LinkedHashMap<>();
     private Vault vault; private LinearLayout root,content,list,header; private TextView status;
     private String screen="inbox",category="Inbox",accountFilter="",query="";
+    private boolean unreadOnly=false;
     private boolean dark=false,loading=false,storageFailed=false; private int generation=0;
     private int navy=0xff17273e,accent=0xff2563b0,paper,ink,muted,line,soft;
     private EditText composeTo,composeSubject,composeBody; private Spinner composeAccount;
@@ -32,6 +33,7 @@ public class MainActivity extends Activity {
     interface Work<T>{T run()throws Exception;}
     interface Done<T>{void done(T result);}
     @Override public void onCreate(Bundle b){super.onCreate(b);vault=new Vault(this);
+        unreadOnly=b!=null&&b.getBoolean("unreadOnly");
         dark=getPreferences(0).getBoolean("dark",false);
         try{
             JSONArray a=new JSONArray(vault.get("accounts","[]"));for(int i=0;i<a.length();i++)accounts.add(Account.from(a.getJSONObject(i)));
@@ -43,6 +45,10 @@ public class MainActivity extends Activity {
                 ? last : accounts.get(0).id;
         }
         inbox();if(storageFailed)alert("Encrypted storage unavailable","Existing data could not be decrypted. Do not add or remove accounts until the storage problem is resolved.");else if(!accounts.isEmpty())refresh();
+    }
+    @Override protected void onSaveInstanceState(Bundle state){
+        super.onSaveInstanceState(state);
+        state.putBoolean("unreadOnly",unreadOnly);
     }
     @Override protected void onPause(){if(showPassword!=null)showPassword.setChecked(false);super.onPause();}
     @Override public void onDestroy(){executor.shutdownNow();super.onDestroy();}
@@ -133,6 +139,31 @@ public class MainActivity extends Activity {
         }
         gap(top,10);
     }
+    void styleUnreadFilter(ToggleButton button){
+        button.setTextColor(unreadOnly?Color.WHITE:ink);
+        button.setBackground(unreadOnly?bg(accent,24):outline(paper,24));
+    }
+    ToggleButton unreadFilter(ScrollView messagesView){
+        ToggleButton button=new ToggleButton(this);
+        button.setTextOff("Unread only");
+        button.setTextOn("✓ Unread only");
+        button.setContentDescription("Unread only");
+        button.setAllCaps(false);
+        button.setTextSize(14);
+        button.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        button.setMinHeight(dp(48));
+        button.setBackgroundTintList(null);
+        button.setChecked(unreadOnly);
+        styleUnreadFilter(button);
+        pad(button,14,6,14,6);
+        button.setOnCheckedChangeListener((view,checked)->{
+            unreadOnly=checked;
+            styleUnreadFilter(button);
+            renderList();
+            messagesView.scrollTo(0,0);
+        });
+        return button;
+    }
     void inbox(){
         base("inbox","MyMail",false);
         header.addView(action("↻",Color.WHITE,this::refresh));
@@ -140,8 +171,12 @@ public class MainActivity extends Activity {
         LinearLayout title=row();weight(title,label(category,28,ink,true));title.addView(action("Accounts",accent,this::accountPicker));fill(top,title);
         showMailboxes(top);
         EditText search=new EditText(this);search.setSingleLine();search.setTextColor(ink);search.setHintTextColor(muted);search.setTextSize(15);search.setHint("Search loaded messages");search.setBackground(outline(paper,12));pad(search,14,10,14,10);search.setText(query);fill(top,search);
-        status=label("",12,muted,false);pad(status,0,10,0,0);fill(top,status);fill(content,top);
-        list=column();ScrollView sc=scroll(list);content.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
+        list=column();ScrollView sc=scroll(list);
+        LinearLayout filters=row();pad(filters,0,8,0,0);
+        status=label("",12,muted,false);pad(status,0,0,8,0);weight(filters,status);
+        if(!accounts.isEmpty())filters.addView(unreadFilter(sc));
+        fill(top,filters);fill(content,top);
+        content.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int before,int c){query=s.toString();renderList();}public void afterTextChanged(Editable e){}});
         footer("＋  Compose",()->compose(accountFilter,"","",""));renderList();
     }
@@ -202,6 +237,7 @@ public class MainActivity extends Activity {
         List<MailService.Item> items=new ArrayList<>();String q=query.toLowerCase(Locale.ROOT).trim();
         for(MailService.Item m:messages){
             if(!accountFilter.isEmpty()&&!m.account.id.equals(accountFilter))continue;
+            if(unreadOnly&&m.read)continue;
             if(category.equals("Starred")&&!m.starred)continue;
             if(!q.isEmpty()&&!(m.subject+" "+m.sender+" "+m.address).toLowerCase(Locale.ROOT).contains(q))continue;
             items.add(m);
@@ -217,13 +253,18 @@ public class MainActivity extends Activity {
         for(Account a:accounts)if((accountFilter.isEmpty()||accountFilter.equals(a.id))&&errors.containsKey(a.id))
             issues.add(errors.get(a.id));
         long unread=items.stream().filter(m->!m.read).count();
-        status.setText(items.size()+(items.size()==1?" message":" messages")+" · "+unread+" unread"+(issues.isEmpty()?"":" · Sync issue"));
+        String count=unreadOnly?unread+(unread==1?" unread message":" unread messages")
+            :items.size()+(items.size()==1?" message":" messages")+" · "+unread+" unread";
+        status.setText(count+(issues.isEmpty()?"":" · Sync issue"));
         if(!issues.isEmpty()){TextView t=action("View sync issues",accent,()->alert("Sync issues",String.join("\n",issues)));fill(list,t);}
         if(accounts.isEmpty()||items.isEmpty()){
             LinearLayout empty=column();empty.setGravity(Gravity.CENTER);pad(empty,24,55,24,24);
             TextView icon=label("✉",46,muted,false);empty.addView(icon);gap(empty,12);
-            empty.addView(label(accounts.isEmpty()?"Connect your first account":"No messages to display",20,ink,true));gap(empty,8);
-            TextView hint=label(accounts.isEmpty()?"Add an IMAP / SMTP account to start reading mail.":"Refresh your mailbox or change the search.",14,muted,false);hint.setGravity(Gravity.CENTER);fill(empty,hint);gap(empty,18);
+            String title=accounts.isEmpty()?"Connect your first account":unreadOnly?"No unread messages to show":"No messages to display";
+            TextView heading=label(title,20,ink,true);heading.setGravity(Gravity.CENTER);fill(empty,heading);gap(empty,8);
+            String help=accounts.isEmpty()?"Add an IMAP / SMTP account to start reading mail."
+                :unreadOnly?"Tap Unread only again to include read messages.":"Refresh your mailbox or change the search.";
+            TextView hint=label(help,14,muted,false);hint.setGravity(Gravity.CENTER);fill(empty,hint);gap(empty,18);
             if(accounts.isEmpty())empty.addView(primary("Add account",this::addAccount));fill(list,empty);return;
         }
         String swipeHint=category.equals("Trash")?"Swipe right to archive":category.equals("Archive")?"Swipe left to delete":"Swipe left to delete  ·  Swipe right to archive";
@@ -291,7 +332,7 @@ public class MainActivity extends Activity {
         for(Account a:accounts){LinearLayout item=row();pad(item,10,9,5,9);item.setBackground(bg(soft,10));LinearLayout descr=column();fill(descr,label(a.email,15,ink,true));fill(descr,label(a.imap,12,muted,false));weight(item,descr);item.addView(action("Remove",accent,()->remove(a)));fill(panel,item);gap(panel,8);}
         if(accounts.isEmpty())fill(panel,label("No accounts connected.",15,muted,false));gap(panel,15);fill(panel,primary("Add IMAP / SMTP account",this::addAccount));gap(panel,20);
         fill(panel,label("Appearance",18,ink,true));Switch sw=new Switch(this);sw.setText("Dark mode");sw.setTextColor(ink);sw.setChecked(dark);sw.setOnCheckedChangeListener((v,c)->{dark=c;getPreferences(0).edit().putBoolean("dark",c).apply();settings();});fill(panel,sw);gap(panel,20);
-        fill(panel,label("MyMail Android 0.1.4",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
+        fill(panel,label("MyMail Android 0.1.5",13,muted,false));fill(panel,label("Standalone mail client • Android development preview",12,muted,false));fill(content,scroll(panel));
     }
     void saveAccounts()throws Exception{JSONArray arr=new JSONArray();for(Account a:accounts)arr.put(a.json());vault.put("accounts",arr.toString());}
     void remove(Account a){if(storageFailed)return;new AlertDialog.Builder(this).setTitle("Remove "+a.email+"?").setMessage("This removes the account and saved credentials from this phone, not your server mailbox.").setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,i)->{
